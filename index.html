@@ -71,6 +71,9 @@
   /* home */
   .trip { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
   .trip h3 { margin: 0 0 2px; font-size: 16px; }
+.sync { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+.sync.ok { background: #ecfdf3; color: #067647; }
+.sync.wait { background: #fffaeb; color: #93370d; }
 </style>
 </head>
 <body>
@@ -126,11 +129,13 @@ const REASONS_OTHER = "Other";
 let dbp;
 function db() {
   dbp ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open("sydney-routes-pod", 1);
+    const req = indexedDB.open("sydney-routes-pod", 2);
     req.onupgradeneeded = () => {
       const d = req.result;
-      d.createObjectStore("routes", { keyPath: "key" });
-      d.createObjectStore("pod", { keyPath: ["key", "seq"] }).createIndex("byRoute", "key");
+      if (!d.objectStoreNames.contains("routes")) d.createObjectStore("routes", { keyPath: "key" });
+      if (!d.objectStoreNames.contains("pod")) d.createObjectStore("pod", { keyPath: ["key", "seq"] }).createIndex("byRoute", "key");
+      // Live updates waiting to reach the Google Sheet (latest one per stop).
+      if (!d.objectStoreNames.contains("outbox")) d.createObjectStore("outbox", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -156,6 +161,10 @@ const allRoutes = () => store("routes", "readonly", (s) => req(s.getAll()));
 const getPods = (key) => store("pod", "readonly", (s) => req(s.index("byRoute").getAll(key)));
 const putPod = (rec) => store("pod", "readwrite", (s) => req(s.put(rec)));
 const deletePod = (key, seq) => store("pod", "readwrite", (s) => req(s.delete([key, seq])));
+const putOutbox = (rec) => store("outbox", "readwrite", (s) => req(s.put(rec)));
+const allOutbox = () => store("outbox", "readonly", (s) => req(s.getAll()));
+const deleteOutbox = (id) => store("outbox", "readwrite", (s) => req(s.delete(id)));
+
 async function deleteTrip(key) {
   const pods = await getPods(key);
   await store("pod", "readwrite", (s) => Promise.all(pods.map((p) => req(s.delete([key, p.seq])))));
@@ -217,14 +226,15 @@ const amaps = (s) => `https://maps.apple.com/?daddr=${s.lat},${s.lng}&dirflg=d`;
 const tripKey = (r) => `${r.id}-${r.d}`;
 
 // ------------------------------------------------------------------ route view
-let route, key, pods = new Map(), map, layer;
+let route, key, pods = new Map(), map, layer, sheetUrl = "";
 
-async function showRoute(payloadText) {
+async function showRoute(payloadText, linkSheet) {
   const p = await decodePayload(payloadText);
   route = toRoute(p);
   key = tripKey(route);
   const existing = await getRoute(key);
-  await putRoute({ key, payload: payloadText, name: route.name, title: route.title, date: route.date, stops: route.stops.length, saved: existing?.saved || Date.now() });
+  sheetUrl = linkSheet || existing?.sheet || "";
+  await putRoute({ key, payload: payloadText, sheet: sheetUrl, name: route.name, title: route.title, date: route.date, stops: route.stops.length, saved: existing?.saved || Date.now() });
   pods = new Map((await getPods(key)).map((r) => [r.seq, r]));
   document.documentElement.style.setProperty("--c", route.colour);
   document.title = `${route.name} · route`;
@@ -256,6 +266,7 @@ function renderRoute() {
     html += `<a class="btn wide" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&waypoints=${encodeURIComponent(wps)}&travelmode=driving" target="_blank" rel="noopener">Next ${bulk.length} stops in Google Maps</a>`;
   }
   html += `<button class="btn" data-act="pdf">Make PDF</button><button class="btn" data-act="home">All trips</button></div>`;
+  if (sheetUrl) html += `<div class="sync" id="sync"></div>`;
   html += route.stops.map((s) => {
     const r = pods.get(s.seq);
     let status = "";
@@ -278,9 +289,10 @@ function renderRoute() {
       </div></div>`;
   }).join("");
   html += `<div class="end">${route.end ? `Then back to ${esc(route.end.label || "start")} · ` : ""}planned finish ${esc(route.finish)}</div>
-    <p class="hint">Deliveries and photos are saved on this phone only. Make the PDF after the trip; phones can clear saved website data that hasn't been opened for a while.</p>`;
+    <p class="hint">${sheetUrl ? "Each delivery's status is also sent to the office as you go (photos aren't). " : ""}Deliveries and photos are saved on this phone. Make the PDF after the trip; phones can clear saved website data that hasn't been opened for a while.</p>`;
   $("#main").innerHTML = html;
   drawMap();
+  showSync();
 }
 
 function drawMap() {
@@ -366,6 +378,7 @@ $("#sheetSave").addEventListener("click", async () => {
   rec.at ||= new Date().toISOString();
   try { await putPod(rec); } catch (err) { alert(`Couldn't save: ${err.message}`); return; }
   pods.set(rec.seq, rec);
+  queueUpdate(rec.seq, rec);
   closeSheet(); renderRoute();
   const next = route.stops.find((s) => !pods.has(s.seq));
   if (next) document.getElementById(`s${next.seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -374,8 +387,77 @@ $("#sheetClear").addEventListener("click", async () => {
   if (!confirm("Remove this delivery record and its photos?")) return;
   await deletePod(key, draft.seq);
   pods.delete(draft.seq);
+  queueUpdate(draft.seq, null);
   closeSheet(); renderRoute();
 });
+
+// ------------------------------------------------------------------ live updates (Google Sheet)
+// Each save or removal replaces that stop's entry in the outbox; entries are sent
+// in the background and dropped once the sheet confirms. The sheet keeps one row
+// per stop (by id), so sending the same update twice is harmless.
+let syncing = false, lastSyncError = "";
+
+async function queueUpdate(seq, rec) {
+  if (!sheetUrl) return;
+  const s = route.stops.find((x) => x.seq === seq);
+  const row = {
+    id: `${key}:${seq}`, plan: route.title || route.id, trip: route.name, seq, name: s?.name || "", address: s?.address || "",
+    status: !rec ? "Removed" : rec.status === "delivered" ? "Delivered" : "Not delivered",
+    reason: rec?.reason || "", recipient: rec?.recipient || "", note: rec?.note || "", at: rec?.at || new Date().toISOString(),
+    photos: rec?.photos?.length || 0, loc: rec?.loc ? { lat: rec.loc.lat, lng: rec.loc.lng } : null,
+  };
+  try { await putOutbox({ id: row.id, url: sheetUrl, row, queued: Date.now() }); } catch {}
+  syncNow();
+}
+
+async function post(url, row) {
+  const body = JSON.stringify(row);
+  try {
+    const res = await fetch(url, { method: "POST", body, headers: { "Content-Type": "text/plain;charset=utf-8" } });
+    const out = await res.json().catch(() => null);
+    if (!res.ok || !out?.ok) throw new Error(out?.error || `The sheet answered ${res.status}`);
+  } catch (err) {
+    if (!(err instanceof TypeError) || !navigator.onLine) throw err;
+    // Couldn't read the answer (some setups block that): send it anyway. The sheet
+    // ignores repeats, and a real network failure still throws here.
+    await fetch(url, { method: "POST", body, mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" } });
+  }
+}
+
+async function syncNow() {
+  if (syncing) return;
+  syncing = true;
+  try {
+    for (const item of await allOutbox()) {
+      try {
+        await post(item.url, item.row);
+        lastSyncError = "";
+        // Only clear it if no newer update for this stop arrived meanwhile.
+        const now = (await allOutbox()).find((x) => x.id === item.id);
+        if (now && now.queued === item.queued) await deleteOutbox(item.id);
+      } catch (err) {
+        lastSyncError = !navigator.onLine ? "" : err instanceof TypeError ? "can't reach the office yet, will keep trying" : err.message;
+        break;
+      }
+    }
+  } finally {
+    syncing = false;
+    showSync();
+  }
+}
+
+async function showSync() {
+  const el = document.getElementById("sync");
+  if (!el) return;
+  const waiting = (await allOutbox().catch(() => [])).filter((x) => x.id.startsWith(`${key}:`)).length;
+  if (!waiting) { el.className = "sync ok"; el.textContent = pods.size ? "✓ Office is up to date" : "Office gets each delivery's status as you go"; return; }
+  el.className = "sync wait";
+  el.textContent = `${waiting} update${waiting > 1 ? "s" : ""} waiting to send${!navigator.onLine ? " (no signal)" : lastSyncError ? ` (${lastSyncError})` : "…"}`;
+}
+
+addEventListener("online", syncNow);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
+setInterval(syncNow, 60000);
 
 // ------------------------------------------------------------------ PDF
 function blobToDataUrl(blob) { return new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); }); }
@@ -492,8 +574,11 @@ addEventListener("hashchange", () => location.reload());
     if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
     if (!("DecompressionStream" in window)) throw new Error("This browser is too old to open route links. Please update your phone's software.");
     const m = location.hash.match(/[#&]r=([\w-]+)/);
-    if (m) await showRoute(m[1]);
+    const u = location.hash.match(/[#&]u=([^&]+)/);
+    const sheet = u ? decodeURIComponent(u[1]) : "";
+    if (m) await showRoute(m[1], /^https:\/\/script\.google(usercontent)?\.com\//.test(sheet) || /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(sheet) ? sheet : "");
     else await showHome();
+    syncNow(); // anything left from earlier, e.g. sent with no signal
   } catch (err) {
     $("#title").textContent = "Route unavailable";
     $("#progress").hidden = true;
