@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>My route</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --c: #2563eb; --line: #e4e7ec; --muted: #667085; --text: #1c2430; --bg: #f6f7f9; --ok: #067647; --bad: #b42318;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--text); }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  header { background: var(--c); color: #fff; padding: 14px 16px; position: sticky; top: 0; z-index: 1000; }
+  header h1 { margin: 0; font-size: 19px; }
+  header p { margin: 2px 0 0; opacity: .9; font-size: 13px; }
+  .progress { height: 4px; background: rgba(255,255,255,.3); border-radius: 2px; margin-top: 8px; }
+  .progress div { height: 100%; background: #fff; border-radius: 2px; width: 0; transition: width .3s; }
+  #map { height: 30vh; background: #e5e7eb; }
+  main { padding: 12px 16px 32px; }
+  .toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+  .toolbar .wide { grid-column: 1 / -1; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .card.next { border: 2px solid var(--c); }
+  .card.done { background: #fbfcfd; }
+  .row { display: flex; gap: 10px; align-items: flex-start; }
+  .seq { background: var(--c); color: #fff; border-radius: 50%; min-width: 30px; height: 30px; display: grid; place-items: center; font-weight: 700; }
+  .done .seq { background: #98a2b3; }
+  .info { flex: 1; min-width: 0; }
+  .name { font-weight: 600; font-size: 16px; }
+  .addr { color: var(--muted); font-size: 14px; margin-top: 2px; }
+  .time { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .time small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .note { background: #fffaeb; border-radius: 6px; padding: 6px 8px; font-size: 14px; margin-top: 8px; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .status { margin-top: 8px; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
+  .thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .thumbs img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+  .btns { display: flex; gap: 8px; margin-top: 10px; }
+  .btn { flex: 1; text-align: center; padding: 11px 8px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--text); text-decoration: none; font-weight: 600; font-size: 15px; cursor: pointer; }
+  .btn.primary { background: var(--c); border-color: var(--c); color: #fff; }
+  .btn:disabled { opacity: .5; }
+  .end { text-align: center; color: var(--muted); padding: 8px 0 16px; font-size: 14px; }
+  .hint { color: var(--muted); font-size: 13px; line-height: 1.4; }
+  .pin { background: var(--c); color: #fff; border: 2px solid #fff; border-radius: 50%; width: 24px; height: 24px; display: grid; place-items: center; font-size: 11px; font-weight: 700; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+  .pin.done { background: #98a2b3; }
+  .pin.depot { border-radius: 5px; background: #111827; }
+  .error { padding: 40px 16px; text-align: center; color: var(--bad); }
+
+  /* delivery sheet */
+  .sheet-bg { position: fixed; inset: 0; background: rgba(16,24,40,.45); z-index: 2000; display: flex; align-items: flex-end; }
+  .sheet { background: #fff; width: 100%; max-height: 92vh; overflow-y: auto; border-radius: 14px 14px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .sheet h2 { margin: 0 0 2px; font-size: 18px; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 14px 0; }
+  .seg button { border: 0; background: #fff; padding: 11px; font-weight: 600; cursor: pointer; }
+  .seg button.on.ok { background: var(--ok); color: #fff; }
+  .seg button.on.bad { background: var(--bad); color: #fff; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .field input[type=text], .field select, .field textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fff; }
+  .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .photos .ph { position: relative; aspect-ratio: 1; }
+  .photos img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  .photos .rm { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; }
+  .add-photo { aspect-ratio: 1; border: 2px dashed var(--line); border-radius: 8px; display: grid; place-items: center; text-align: center; color: var(--c); font-weight: 600; font-size: 14px; cursor: pointer; padding: 6px; }
+  .loc { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+
+  /* home */
+  .trip { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .trip h3 { margin: 0 0 2px; font-size: 16px; }
+</style>
+</head>
+<body>
+<header><h1 id="title">Loading…</h1><p id="sub"></p><div class="progress" id="progress"><div id="bar"></div></div></header>
+<div id="map" hidden></div>
+<main id="main"></main>
+
+<div class="sheet-bg" id="sheetBg" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <h2 id="sheetTitle"></h2>
+    <div class="hint" id="sheetAddr"></div>
+    <div class="seg">
+      <button type="button" data-status="delivered" class="ok">Delivered</button>
+      <button type="button" data-status="failed" class="bad">Couldn't deliver</button>
+    </div>
+    <div class="field" id="reasonField" hidden>
+      <label for="reason">Reason</label>
+      <select id="reason">
+        <option>Nobody home</option><option>Refused</option><option>Wrong or unclear address</option>
+        <option>No safe place to leave</option><option>Couldn't get access</option><option>Damaged</option><option>Other</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>Photos</label>
+      <div class="photos" id="photos"></div>
+    </div>
+    <div class="field"><label for="recipient">Received by (optional)</label><input type="text" id="recipient" autocomplete="off" placeholder="Name"></div>
+    <div class="field"><label for="podNote">Note (optional)</label><textarea id="podNote" rows="2" placeholder="e.g. Left with neighbour at no. 14"></textarea></div>
+    <div class="loc" id="locStatus"></div>
+    <div class="btns">
+      <button type="button" class="btn" id="sheetCancel">Cancel</button>
+      <button type="button" class="btn primary" id="sheetSave">Save</button>
+    </div>
+    <div class="btns"><button type="button" class="btn" id="sheetClear" hidden>Remove this record</button></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+"use strict";
+/* Driver page. Everything lives on this phone: the route arrives inside the
+   link (after "#r="), and deliveries + photos are kept in this browser's
+   storage until the driver makes the PDF. Nothing is uploaded anywhere. */
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const PHOTO_MAX_PX = 1280;
+const PHOTO_QUALITY = 0.72;
+const REASONS_OTHER = "Other";
+
+// ------------------------------------------------------------------ storage (IndexedDB)
+let dbp;
+function db() {
+  dbp ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open("sydney-routes-pod", 1);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      d.createObjectStore("routes", { keyPath: "key" });
+      d.createObjectStore("pod", { keyPath: ["key", "seq"] }).createIndex("byRoute", "key");
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbp;
+}
+async function store(name, mode, fn) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const t = d.transaction(name, mode);
+    const s = t.objectStore(name);
+    let out;
+    Promise.resolve(fn(s)).then((r) => (out = r));
+    t.oncomplete = () => resolve(out);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error("Storage failed (phone storage may be full)."));
+  });
+}
+const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const getRoute = (key) => store("routes", "readonly", (s) => req(s.get(key)));
+const putRoute = (rec) => store("routes", "readwrite", (s) => req(s.put(rec)));
+const allRoutes = () => store("routes", "readonly", (s) => req(s.getAll()));
+const getPods = (key) => store("pod", "readonly", (s) => req(s.index("byRoute").getAll(key)));
+const putPod = (rec) => store("pod", "readwrite", (s) => req(s.put(rec)));
+const deletePod = (key, seq) => store("pod", "readwrite", (s) => req(s.delete([key, seq])));
+async function deleteTrip(key) {
+  const pods = await getPods(key);
+  await store("pod", "readwrite", (s) => Promise.all(pods.map((p) => req(s.delete([key, p.seq])))));
+  await store("routes", "readwrite", (s) => req(s.delete(key)));
+}
+
+// ------------------------------------------------------------------ route link
+async function decodePayload(text) {
+  const b64 = text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4);
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return JSON.parse(await new Response(stream).text());
+}
+function decodePolyline(str) {
+  const pts = []; let i = 0, lat = 0, lng = 0;
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let shift = 0, result = 0, b;
+      do { b = str.charCodeAt(i++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      const d = result & 1 ? ~(result >> 1) : result >> 1;
+      if (k === 0) lat += d; else lng += d;
+    }
+    pts.push([lat / 1e5, lng / 1e5]);
+  }
+  return pts;
+}
+function toRoute(p) {
+  return {
+    id: p.id, d: p.d, name: p.n, colour: p.c, title: p.t, date: p.dt, leave: p.lv, finish: p.fin, km: p.km,
+    start: p.s && { lat: p.s[0], lng: p.s[1], label: p.s[2] }, end: p.e && { lat: p.e[0], lng: p.e[1], label: p.e[2] },
+    stops: p.st.map(([seq, name, address, lat, lng, arrive, w0, w1, service_min, demand, notes]) =>
+      ({ seq, name, address, lat, lng, arrive, window: w0 || w1 ? [w0, w1] : null, service_min, demand, notes })),
+    line: p.g ? decodePolyline(p.g) : null,
+  };
+}
+
+// ------------------------------------------------------------------ photos
+async function compressPhoto(file) {
+  let src;
+  try { src = await createImageBitmap(file); }
+  catch {
+    src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Couldn't read that photo.")); im.src = URL.createObjectURL(file); });
+  }
+  const w = src.width, h = src.height, k = Math.min(1, PHOTO_MAX_PX / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+  canvas.getContext("2d").drawImage(src, 0, 0, canvas.width, canvas.height);
+  return new Promise((res) => canvas.toBlob(res, "image/jpeg", PHOTO_QUALITY));
+}
+const thumbUrls = new Set();
+function blobUrl(blob) { const u = URL.createObjectURL(blob); thumbUrls.add(u); return u; }
+function freeThumbs() { thumbUrls.forEach((u) => URL.revokeObjectURL(u)); thumbUrls.clear(); }
+
+// ------------------------------------------------------------------ helpers
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const fmtDateTime = (iso) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const gmaps = (s) => `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=driving`;
+const amaps = (s) => `https://maps.apple.com/?daddr=${s.lat},${s.lng}&dirflg=d`;
+const tripKey = (r) => `${r.id}-${r.d}`;
+
+// ------------------------------------------------------------------ route view
+let route, key, pods = new Map(), map, layer;
+
+async function showRoute(payloadText) {
+  const p = await decodePayload(payloadText);
+  route = toRoute(p);
+  key = tripKey(route);
+  const existing = await getRoute(key);
+  await putRoute({ key, payload: payloadText, name: route.name, title: route.title, date: route.date, stops: route.stops.length, saved: existing?.saved || Date.now() });
+  pods = new Map((await getPods(key)).map((r) => [r.seq, r]));
+  document.documentElement.style.setProperty("--c", route.colour);
+  document.title = `${route.name} · route`;
+  $("#title").textContent = route.name;
+  $("#sub").textContent = `${route.stops.length} stops · leave ${route.leave} · ${route.km} km${route.title ? ` · ${route.title}` : ""}`;
+  $("#progress").hidden = false;
+  if (window.L) {
+    $("#map").hidden = false;
+    map = L.map("map", { zoomControl: false });
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+    layer = L.layerGroup().addTo(map);
+    const pts = route.line || route.stops.map((s) => [s.lat, s.lng]);
+    map.fitBounds(pts.length ? pts : [[route.start.lat, route.start.lng]], { padding: [20, 20] });
+  }
+  renderRoute();
+}
+
+function pin(text, cls) { return L.divIcon({ className: "", html: `<div class="pin ${cls}">${esc(text)}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }); }
+
+function renderRoute() {
+  freeThumbs();
+  const remaining = route.stops.filter((s) => !pods.has(s.seq));
+  const next = remaining[0];
+  $("#bar").style.width = `${(100 * pods.size) / Math.max(1, route.stops.length)}%`;
+  let html = `<div class="toolbar">`;
+  if (remaining.length > 1) {
+    const bulk = remaining.slice(0, 4), dest = bulk[bulk.length - 1];
+    const wps = bulk.slice(0, -1).map((s) => `${s.lat},${s.lng}`).join("|");
+    html += `<a class="btn wide" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&waypoints=${encodeURIComponent(wps)}&travelmode=driving" target="_blank" rel="noopener">Next ${bulk.length} stops in Google Maps</a>`;
+  }
+  html += `<button class="btn" data-act="pdf">Make PDF</button><button class="btn" data-act="home">All trips</button></div>`;
+  html += route.stops.map((s) => {
+    const r = pods.get(s.seq);
+    let status = "";
+    if (r) {
+      const thumbs = r.photos?.length ? `<span class="thumbs">${r.photos.map((b) => `<img src="${blobUrl(b)}" alt="">`).join("")}</span>` : "";
+      status = r.status === "delivered"
+        ? `<div class="status ok">✓ Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""} ${thumbs}</div>`
+        : `<div class="status bad">✗ Not delivered · ${esc(r.reason)} ${thumbs}</div>`;
+    }
+    return `<div class="card ${r ? "done" : ""} ${next && next.seq === s.seq ? "next" : ""}" id="s${s.seq}">
+      <div class="row"><div class="seq">${s.seq}</div>
+        <div class="info"><div class="name">${esc(s.name || s.address)}</div>${s.name ? `<div class="addr">${esc(s.address)}</div>` : ""}
+          <div class="meta">${s.window ? `Window ${esc(s.window[0] || "…")}–${esc(s.window[1] || "…")} · ` : ""}${s.service_min ? `${Math.round(s.service_min)} min on site` : ""}${s.demand ? ` · qty ${esc(s.demand)}` : ""}</div></div>
+        <div class="time">${esc(s.arrive)}<small>ETA</small></div></div>
+      ${s.notes ? `<div class="note">${esc(s.notes)}</div>` : ""}
+      ${status}
+      <div class="btns">
+        ${r ? "" : `<a class="btn" href="${gmaps(s)}" target="_blank" rel="noopener">Navigate</a><a class="btn" href="${amaps(s)}" target="_blank" rel="noopener">Apple Maps</a>`}
+        <button class="btn ${r ? "" : "primary"}" data-seq="${s.seq}">${r ? "Edit" : "Record delivery"}</button>
+      </div></div>`;
+  }).join("");
+  html += `<div class="end">${route.end ? `Then back to ${esc(route.end.label || "start")} · ` : ""}planned finish ${esc(route.finish)}</div>
+    <p class="hint">Deliveries and photos are saved on this phone only. Make the PDF after the trip; phones can clear saved website data that hasn't been opened for a while.</p>`;
+  $("#main").innerHTML = html;
+  drawMap();
+}
+
+function drawMap() {
+  if (!layer) return;
+  layer.clearLayers();
+  const line = route.line || [[route.start.lat, route.start.lng], ...route.stops.map((s) => [s.lat, s.lng])];
+  L.polyline(line, { color: route.colour, weight: 4, opacity: 0.8, dashArray: route.line ? null : "6 6" }).addTo(layer);
+  if (route.start) L.marker([route.start.lat, route.start.lng], { icon: pin("S", "depot") }).addTo(layer);
+  route.stops.forEach((s) => L.marker([s.lat, s.lng], { icon: pin(s.seq, pods.has(s.seq) ? "done" : "") })
+    .on("click", () => document.getElementById(`s${s.seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" })).addTo(layer));
+}
+
+$("#main").addEventListener("click", async (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.seq) openSheet(route.stops.find((s) => s.seq === Number(t.dataset.seq)));
+  else if (t.dataset.act === "pdf") makePdf(route, pods, t);
+  else if (t.dataset.act === "home") { location.hash = ""; location.reload(); }
+});
+
+// ------------------------------------------------------------------ delivery sheet
+let draft = null;
+
+function openSheet(stop) {
+  const existing = pods.get(stop.seq);
+  draft = existing ? { ...existing, photos: [...(existing.photos || [])] } : { key, seq: stop.seq, status: "delivered", reason: "Nobody home", recipient: "", note: "", photos: [], at: null, loc: null };
+  $("#sheetTitle").textContent = `Stop ${stop.seq} · ${stop.name || stop.address}`;
+  $("#sheetAddr").textContent = stop.name ? stop.address : "";
+  $("#reason").value = draft.reason || "Nobody home";
+  $("#recipient").value = draft.recipient || "";
+  $("#podNote").value = draft.note || "";
+  $("#sheetClear").hidden = !existing;
+  setStatus(draft.status);
+  renderPhotos();
+  $("#locStatus").textContent = "";
+  if (!existing) captureLocation();
+  else if (draft.loc) $("#locStatus").textContent = `Location saved (±${Math.round(draft.loc.acc)} m)`;
+  $("#sheetBg").hidden = false;
+}
+function closeSheet() { $("#sheetBg").hidden = true; draft = null; }
+
+function setStatus(st) {
+  draft.status = st;
+  document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.status === st));
+  $("#reasonField").hidden = st !== "failed";
+}
+document.querySelector(".seg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setStatus(b.dataset.status); });
+
+function renderPhotos() {
+  const box = $("#photos");
+  box.innerHTML = draft.photos.map((b, i) => `<div class="ph"><img src="${blobUrl(b)}" alt="Photo ${i + 1}"><button type="button" class="rm" data-i="${i}" aria-label="Remove photo">×</button></div>`).join("")
+    + `<label class="add-photo">＋ Take or add photo<input type="file" accept="image/*" multiple hidden id="photoInput"></label>`;
+  $("#photoInput").addEventListener("change", async (e) => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    for (const f of files) {
+      try { draft.photos.push(await compressPhoto(f)); } catch (err) { alert(err.message); }
+    }
+    renderPhotos();
+  });
+}
+$("#photos").addEventListener("click", (e) => {
+  if (!e.target.classList.contains("rm")) return;
+  draft.photos.splice(Number(e.target.dataset.i), 1);
+  renderPhotos();
+});
+
+function captureLocation() {
+  // Only offered on secure (https) pages; skipped quietly otherwise or if declined.
+  if (!window.isSecureContext || !navigator.geolocation) return;
+  const forDraft = draft;
+  $("#locStatus").textContent = "Getting location…";
+  navigator.geolocation.getCurrentPosition(
+    (p) => { if (draft !== forDraft) return; draft.loc = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; $("#locStatus").textContent = `Location saved (±${Math.round(p.coords.accuracy)} m)`; },
+    () => { if (draft === forDraft) $("#locStatus").textContent = ""; },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+}
+
+$("#sheetCancel").addEventListener("click", closeSheet);
+$("#sheetBg").addEventListener("click", (e) => { if (e.target.id === "sheetBg") closeSheet(); });
+$("#sheetSave").addEventListener("click", async () => {
+  const rec = { ...draft, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim() };
+  rec.at ||= new Date().toISOString();
+  try { await putPod(rec); } catch (err) { alert(`Couldn't save: ${err.message}`); return; }
+  pods.set(rec.seq, rec);
+  closeSheet(); renderRoute();
+  const next = route.stops.find((s) => !pods.has(s.seq));
+  if (next) document.getElementById(`s${next.seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+});
+$("#sheetClear").addEventListener("click", async () => {
+  if (!confirm("Remove this delivery record and its photos?")) return;
+  await deletePod(key, draft.seq);
+  pods.delete(draft.seq);
+  closeSheet(); renderRoute();
+});
+
+// ------------------------------------------------------------------ PDF
+function blobToDataUrl(blob) { return new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); }); }
+async function imageSize(blob) { const b = await createImageBitmap(blob); return [b.width, b.height]; }
+
+async function buildPdf(rt, podMap) {
+  if (!window.jspdf) throw new Error("The PDF maker didn't load. Open this page once with internet, then try again.");
+  const doc = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+  const W = 210, M = 15, CW = W - 2 * M, BOTTOM = 282;
+  let y = M;
+  const text = (s, size = 10, style = "normal", colour = [28, 36, 48]) => {
+    doc.setFont("helvetica", style); doc.setFontSize(size); doc.setTextColor(...colour);
+    const lines = doc.splitTextToSize(String(s ?? ""), CW);
+    for (const line of lines) { if (y > BOTTOM) { doc.addPage(); y = M; } doc.text(line, M, y); y += size * 0.45; }
+    y += 1.5;
+  };
+  const records = rt.stops.map((s) => podMap.get(s.seq));
+  const delivered = records.filter((r) => r?.status === "delivered").length;
+  const failed = records.filter((r) => r?.status === "failed").length;
+
+  text("Proof of delivery", 18, "bold");
+  text(`${rt.name}${rt.title ? ` · ${rt.title}` : ""}${rt.date ? ` · ${rt.date}` : ""}`, 11);
+  text(`${delivered} delivered · ${failed} not delivered · ${rt.stops.length - delivered - failed} not recorded · made ${new Date().toLocaleString()}`, 10, "normal", [102, 112, 133]);
+  y += 3;
+  for (const [i, s] of rt.stops.entries()) {
+    const r = records[i];
+    const st = !r ? "Not recorded" : r.status === "delivered" ? `Delivered ${fmtDateTime(r.at)}` : `Not delivered (${r.reason}) ${fmtDateTime(r.at)}`;
+    const colour = !r ? [102, 112, 133] : r.status === "delivered" ? [6, 118, 71] : [180, 35, 24];
+    text(`${s.seq}. ${s.name ? `${s.name}, ` : ""}${s.address}`, 10, "bold");
+    y -= 1; text(st, 9, "normal", colour);
+  }
+
+  for (const [i, s] of rt.stops.entries()) {
+    const r = records[i];
+    if (!r) continue;
+    doc.addPage(); y = M;
+    text(`Stop ${s.seq}: ${s.name || s.address}`, 14, "bold");
+    if (s.name) text(s.address, 10);
+    text(r.status === "delivered" ? `Delivered ${fmtDateTime(r.at)}` : `Not delivered: ${r.reason} (${fmtDateTime(r.at)})`, 11, "bold", r.status === "delivered" ? [6, 118, 71] : [180, 35, 24]);
+    const facts = [`Planned arrival ${s.arrive}`];
+    if (s.window) facts.push(`window ${s.window[0] || "…"}–${s.window[1] || "…"}`);
+    if (s.demand) facts.push(`qty ${s.demand}`);
+    text(facts.join(" · "), 9, "normal", [102, 112, 133]);
+    if (r.recipient) text(`Received by: ${r.recipient}`, 10);
+    if (r.note) text(`Note: ${r.note}`, 10);
+    if (s.notes) text(`Delivery instructions: ${s.notes}`, 9, "normal", [102, 112, 133]);
+    if (r.loc) text(`Phone location when recorded: ${r.loc.lat.toFixed(5)}, ${r.loc.lng.toFixed(5)} (±${Math.round(r.loc.acc)} m)`, 9, "normal", [102, 112, 133]);
+    y += 2;
+    for (const photo of r.photos || []) {
+      const [pw, ph] = await imageSize(photo);
+      let w = CW, h = (ph / pw) * w;
+      const maxH = 125;
+      if (h > maxH) { h = maxH; w = (pw / ph) * h; }
+      if (y + h > BOTTOM + 8) { doc.addPage(); y = M; }
+      doc.addImage(await blobToDataUrl(photo), "JPEG", M, y, w, h);
+      y += h + 4;
+    }
+  }
+  return doc.output("blob");
+}
+
+async function makePdf(rt, podMap, button) {
+  const label = button?.textContent;
+  if (button) { button.disabled = true; button.textContent = "Making PDF…"; }
+  try {
+    const blob = await buildPdf(rt, podMap);
+    const safe = `${rt.name} ${rt.date || ""}`.trim().replace(/[^\w -]+/g, "").replace(/\s+/g, "-");
+    const file = new File([blob], `proof-of-delivery-${safe}.pdf`, { type: "application/pdf" });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: "Proof of delivery" }); return; }
+      catch (err) { if (err.name === "AbortError") return; }
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file); a.download = file.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (err) { alert(err.message); }
+  finally { if (button) { button.disabled = false; button.textContent = label; } }
+}
+
+// ------------------------------------------------------------------ trips on this phone
+async function showHome() {
+  $("#title").textContent = "Your trips";
+  $("#sub").textContent = "Saved on this phone";
+  $("#progress").hidden = true;
+  const trips = (await allRoutes()).sort((a, b) => b.saved - a.saved);
+  const counts = await Promise.all(trips.map((t) => getPods(t.key).then((p) => p.length)));
+  $("#main").innerHTML = trips.length
+    ? trips.map((t, i) => `<div class="trip"><h3>${esc(t.name)}${t.title ? ` · ${esc(t.title)}` : ""}</h3>
+        <div class="hint">${esc(t.date || new Date(t.saved).toLocaleDateString())} · ${counts[i]} of ${t.stops} stops recorded</div>
+        <div class="btns"><a class="btn primary" href="#r=${t.payload}">Open</a><button class="btn" data-pdf="${esc(t.key)}">Make PDF</button><button class="btn" data-del="${esc(t.key)}">Delete</button></div></div>`).join("")
+      + `<p class="hint">Trips, deliveries and photos are kept on this phone only. Deleting a trip removes its photos too.</p>`
+    : `<p class="hint">No trips yet. Open the route link your planner sent you.</p>`;
+}
+$("#main").addEventListener("click", async (e) => {
+  const t = e.target.closest("button");
+  if (!t || route) return;
+  if (t.dataset.pdf) {
+    const trip = await getRoute(t.dataset.pdf);
+    const rt = toRoute(await decodePayload(trip.payload));
+    const pm = new Map((await getPods(trip.key)).map((r) => [r.seq, r]));
+    await makePdf(rt, pm, t);
+  } else if (t.dataset.del && confirm("Delete this trip and all its delivery photos from this phone?")) {
+    await deleteTrip(t.dataset.del);
+    showHome();
+  }
+});
+addEventListener("hashchange", () => location.reload());
+
+// ------------------------------------------------------------------ boot
+(async () => {
+  try {
+    navigator.storage?.persist?.().catch(() => {});
+    if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
+    if (!("DecompressionStream" in window)) throw new Error("This browser is too old to open route links. Please update your phone's software.");
+    const m = location.hash.match(/[#&]r=([\w-]+)/);
+    if (m) await showRoute(m[1]);
+    else await showHome();
+  } catch (err) {
+    $("#title").textContent = "Route unavailable";
+    $("#progress").hidden = true;
+    $("#main").innerHTML = `<div class="error">${esc(err.message || "This route link is damaged. Ask for it to be sent again.")}</div>`;
+  }
+})();
+</script>
+</body>
+</html>
