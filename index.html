@@ -74,6 +74,12 @@
 .sync { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
 .sync.ok { background: #ecfdf3; color: #067647; }
 .sync.wait { background: #fffaeb; color: #93370d; }
+.warnbox, .donebox { margin: 0 0 10px; padding: 10px; border-radius: 8px; font-size: 14px; }
+.warnbox { background: #fef3f2; color: #912018; border: 1px solid #fecdca; }
+.donebox { background: #ecfdf3; color: #054f31; border: 1px solid #abefc6; }
+.warnbox .btn, .donebox .btn { margin-top: 6px; }
+.restored { color: #667085; font-weight: normal; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #1c2430; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 14px; z-index: 3000; max-width: 90vw; }
 </style>
 </head>
 <body>
@@ -159,6 +165,7 @@ const getRoute = (key) => store("routes", "readonly", (s) => req(s.get(key)));
 const putRoute = (rec) => store("routes", "readwrite", (s) => req(s.put(rec)));
 const allRoutes = () => store("routes", "readonly", (s) => req(s.getAll()));
 const getPods = (key) => store("pod", "readonly", (s) => req(s.index("byRoute").getAll(key)));
+const getPod = (key, seq) => store("pod", "readonly", (s) => req(s.get([key, seq])));
 const putPod = (rec) => store("pod", "readwrite", (s) => req(s.put(rec)));
 const deletePod = (key, seq) => store("pod", "readwrite", (s) => req(s.delete([key, seq])));
 const putOutbox = (rec) => store("outbox", "readwrite", (s) => req(s.put(rec)));
@@ -250,6 +257,14 @@ async function showRoute(payloadText, linkSheet) {
     map.fitBounds(pts.length ? pts : [[route.start.lat, route.start.lng]], { padding: [20, 20] });
   }
   renderRoute();
+  restoreFromOffice().then((n) => { if (n) { renderRoute(); toast(`${n} earlier record${n > 1 ? "s" : ""} restored from the office backup`); } });
+}
+
+function toast(msg) {
+  const t = document.createElement("div");
+  t.className = "toast"; t.textContent = msg;
+  document.body.append(t);
+  setTimeout(() => t.remove(), 5000);
 }
 
 function pin(text, cls) { return L.divIcon({ className: "", html: `<div class="pin ${cls}">${esc(text)}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }); }
@@ -266,15 +281,20 @@ function renderRoute() {
     html += `<a class="btn wide" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&waypoints=${encodeURIComponent(wps)}&travelmode=driving" target="_blank" rel="noopener">Next ${bulk.length} stops in Google Maps</a>`;
   }
   html += `<button class="btn" data-act="pdf">Make PDF</button><button class="btn" data-act="home">All trips</button></div>`;
+  const ios = /iPhone|iPad/.test(navigator.userAgent), browser = ios ? "Safari" : "Chrome";
+  if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|MicroMessenger|LinkedInApp|GSA\/|TikTok|musical_ly/i.test(navigator.userAgent))
+    html += `<div class="warnbox"><b>Open this in ${browser}.</b> You're in another app's built-in browser, which keeps its own copy of your deliveries and can lose it. <button class="btn" data-act="copylink">Copy link</button> then paste it into ${browser}.</div>`;
   if (sheetUrl) html += `<div class="sync" id="sync"></div>`;
+  if (!remaining.length && route.stops.length) html += `<div class="donebox"><b>All ${route.stops.length} stops recorded.</b> ${sheetUrl ? "They're backed up to the office; make" : "Make"} the PDF now to keep a copy. <button class="btn primary" data-act="pdf">Make PDF</button></div>`;
   html += route.stops.map((s) => {
     const r = pods.get(s.seq);
     let status = "";
     if (r) {
       const thumbs = r.photos?.length ? `<span class="thumbs">${r.photos.map((b) => `<img src="${blobUrl(b)}" alt="">`).join("")}</span>` : "";
+      const office = r.restored ? ` <span class="restored">· restored${r.officePhotos ? `, ${r.officePhotos} photo${r.officePhotos > 1 ? "s" : ""} in office Drive` : ""}</span>` : "";
       status = r.status === "delivered"
-        ? `<div class="status ok">✓ Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""} ${thumbs}</div>`
-        : `<div class="status bad">✗ Not delivered · ${esc(r.reason)} ${thumbs}</div>`;
+        ? `<div class="status ok">✓ Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${office} ${thumbs}</div>`
+        : `<div class="status bad">✗ Not delivered · ${esc(r.reason)}${office} ${thumbs}</div>`;
     }
     return `<div class="card ${r ? "done" : ""} ${next && next.seq === s.seq ? "next" : ""}" id="s${s.seq}">
       <div class="row"><div class="seq">${s.seq}</div>
@@ -289,7 +309,7 @@ function renderRoute() {
       </div></div>`;
   }).join("");
   html += `<div class="end">${route.end ? `Then back to ${esc(route.end.label || "start")} · ` : ""}planned finish ${esc(route.finish)}</div>
-    <p class="hint">${sheetUrl ? "Each delivery's status is also sent to the office as you go (photos aren't). " : ""}Deliveries and photos are saved on this phone. Make the PDF after the trip; phones can clear saved website data that hasn't been opened for a while.</p>`;
+    <p class="hint">${sheetUrl ? "Deliveries and photos are saved on this phone and backed up to the office as you go." : "Deliveries and photos are saved on this phone only (no office backup is set up), so make the PDF after the trip: phones can clear saved website data."} Always open trips in ${browser}, not a private tab${ios ? ", and add this page to your Home Screen (Share → Add to Home Screen) so iPhone keeps its records" : ""}.</p>`;
   $("#main").innerHTML = html;
   drawMap();
   showSync();
@@ -310,6 +330,7 @@ $("#main").addEventListener("click", async (e) => {
   if (!t) return;
   if (t.dataset.seq) openSheet(route.stops.find((s) => s.seq === Number(t.dataset.seq)));
   else if (t.dataset.act === "pdf") makePdf(route, pods, t);
+  else if (t.dataset.act === "copylink") navigator.clipboard?.writeText(location.href).then(() => (t.textContent = "Copied"), () => prompt("Copy this link:", location.href));
   else if (t.dataset.act === "home") { location.hash = ""; location.reload(); }
 });
 
@@ -375,10 +396,11 @@ $("#sheetCancel").addEventListener("click", closeSheet);
 $("#sheetBg").addEventListener("click", (e) => { if (e.target.id === "sheetBg") closeSheet(); });
 $("#sheetSave").addEventListener("click", async () => {
   const rec = { ...draft, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim() };
+  if (rec.restored && rec.photos.length) { delete rec.restored; delete rec.officePhotos; } // new photos replace the office's
   rec.at ||= new Date().toISOString();
   try { await putPod(rec); } catch (err) { alert(`Couldn't save: ${err.message}`); return; }
   pods.set(rec.seq, rec);
-  queueUpdate(rec.seq, rec);
+  queueUpdate(rec.seq);
   closeSheet(); renderRoute();
   const next = route.stops.find((s) => !pods.has(s.seq));
   if (next) document.getElementById(`s${next.seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -387,27 +409,36 @@ $("#sheetClear").addEventListener("click", async () => {
   if (!confirm("Remove this delivery record and its photos?")) return;
   await deletePod(key, draft.seq);
   pods.delete(draft.seq);
-  queueUpdate(draft.seq, null);
+  queueUpdate(draft.seq);
   closeSheet(); renderRoute();
 });
 
-// ------------------------------------------------------------------ live updates (Google Sheet)
-// Each save or removal replaces that stop's entry in the outbox; entries are sent
-// in the background and dropped once the sheet confirms. The sheet keeps one row
-// per stop (by id), so sending the same update twice is harmless.
-let syncing = false, lastSyncError = "";
+// ------------------------------------------------------------------ office backup (Google Sheet + Drive)
+// Each save or removal puts that stop in the outbox. The outbox is sent in the
+// background (the stop's latest record, photos included) and cleared once the
+// office confirms. The office keeps one row per stop, so repeats are harmless.
+let syncing = false, syncAgain = false, lastSyncError = "";
 
-async function queueUpdate(seq, rec) {
+async function queueUpdate(seq) {
   if (!sheetUrl) return;
   const s = route.stops.find((x) => x.seq === seq);
-  const row = {
-    id: `${key}:${seq}`, plan: route.title || route.id, trip: route.name, seq, name: s?.name || "", address: s?.address || "",
+  const meta = { plan: route.title || "", trip: route.name, name: s?.name || "", address: s?.address || "" };
+  try { await putOutbox({ id: `${key}:${seq}`, url: sheetUrl, key, seq, meta, queued: Date.now() }); } catch {}
+  syncNow();
+}
+
+async function blobToBase64(blob) { return (await blobToDataUrl(blob)).split(",")[1]; }
+
+async function buildRow(item) {
+  const rec = await getPod(item.key, item.seq);
+  return {
+    id: item.id, trip_key: item.key, seq: item.seq, ...item.meta,
     status: !rec ? "Removed" : rec.status === "delivered" ? "Delivered" : "Not delivered",
     reason: rec?.reason || "", recipient: rec?.recipient || "", note: rec?.note || "", at: rec?.at || new Date().toISOString(),
-    photos: rec?.photos?.length || 0, loc: rec?.loc ? { lat: rec.loc.lat, lng: rec.loc.lng } : null,
+    photos: await Promise.all((rec?.photos || []).map(blobToBase64)),
+    keep_photos: !!rec?.restored, // restored records have no photos here: leave the office's copies alone
+    loc: rec?.loc ? { lat: rec.loc.lat, lng: rec.loc.lng } : null,
   };
-  try { await putOutbox({ id: row.id, url: sheetUrl, row, queued: Date.now() }); } catch {}
-  syncNow();
 }
 
 async function post(url, row) {
@@ -415,22 +446,26 @@ async function post(url, row) {
   try {
     const res = await fetch(url, { method: "POST", body, headers: { "Content-Type": "text/plain;charset=utf-8" } });
     const out = await res.json().catch(() => null);
-    if (!res.ok || !out?.ok) throw new Error(out?.error || `The sheet answered ${res.status}`);
+    if (!res.ok || !out?.ok) throw new Error(out?.error || `The office answered ${res.status}`);
   } catch (err) {
     if (!(err instanceof TypeError) || !navigator.onLine) throw err;
-    // Couldn't read the answer (some setups block that): send it anyway. The sheet
+    // Couldn't read the answer (some setups block that): send it anyway. The office
     // ignores repeats, and a real network failure still throws here.
     await fetch(url, { method: "POST", body, mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" } });
   }
 }
 
 async function syncNow() {
-  if (syncing) return;
-  syncing = true;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; syncAgain = false;
   try {
-    for (const item of await allOutbox()) {
+    for (let item of await allOutbox()) {
+      if (item.row) { // queued by the previous version of this page
+        item = { id: item.id, url: item.url, key: item.id.slice(0, item.id.lastIndexOf(":")), seq: item.row.seq, meta: { plan: item.row.plan, trip: item.row.trip, name: item.row.name, address: item.row.address }, queued: item.queued };
+        await putOutbox(item);
+      }
       try {
-        await post(item.url, item.row);
+        await post(item.url, await buildRow(item));
         lastSyncError = "";
         // Only clear it if no newer update for this stop arrived meanwhile.
         const now = (await allOutbox()).find((x) => x.id === item.id);
@@ -443,16 +478,38 @@ async function syncNow() {
   } finally {
     syncing = false;
     showSync();
+    if (syncAgain && !lastSyncError) syncNow(); // something was queued while sending
   }
+}
+
+// Opening a trip in a browser that doesn't have its records (another app's
+// browser, cleared data, a new phone): bring back what the office has.
+async function restoreFromOffice() {
+  if (!sheetUrl) return 0;
+  const forKey = key;
+  let data;
+  try { data = await fetch(`${sheetUrl}?trip=${encodeURIComponent(forKey)}`).then((r) => r.json()); } catch { return 0; }
+  if (forKey !== key || !data?.ok || !Array.isArray(data.rows)) return 0;
+  const pending = new Set((await allOutbox()).filter((x) => x.key === forKey).map((x) => x.seq));
+  let n = 0;
+  for (const r of data.rows) {
+    if (pods.has(r.seq) || pending.has(r.seq) || !route.stops.some((s) => s.seq === r.seq)) continue;
+    const rec = { key: forKey, seq: r.seq, status: r.status === "delivered" ? "delivered" : "failed", reason: r.reason || "", recipient: r.recipient || "", note: r.note || "",
+      at: r.at || new Date().toISOString(), photos: [], loc: null, restored: true, officePhotos: Number(r.photos) || 0 };
+    await putPod(rec);
+    pods.set(r.seq, rec);
+    n++;
+  }
+  return n;
 }
 
 async function showSync() {
   const el = document.getElementById("sync");
   if (!el) return;
   const waiting = (await allOutbox().catch(() => [])).filter((x) => x.id.startsWith(`${key}:`)).length;
-  if (!waiting) { el.className = "sync ok"; el.textContent = pods.size ? "✓ Office is up to date" : "Office gets each delivery's status as you go"; return; }
+  if (!waiting) { el.className = "sync ok"; el.textContent = pods.size ? "✓ Everything is backed up to the office" : "Each delivery is backed up to the office as you go"; return; }
   el.className = "sync wait";
-  el.textContent = `${waiting} update${waiting > 1 ? "s" : ""} waiting to send${!navigator.onLine ? " (no signal)" : lastSyncError ? ` (${lastSyncError})` : "…"}`;
+  el.textContent = `${waiting} record${waiting > 1 ? "s" : ""} waiting to back up${!navigator.onLine ? " (no signal: saved on this phone, will send later)" : lastSyncError ? ` (${lastSyncError})` : "…"}`;
 }
 
 addEventListener("online", syncNow);
@@ -503,6 +560,7 @@ async function buildPdf(rt, podMap) {
     text(facts.join(" · "), 9, "normal", [102, 112, 133]);
     if (r.recipient) text(`Received by: ${r.recipient}`, 10);
     if (r.note) text(`Note: ${r.note}`, 10);
+    if (r.restored) text(`Restored from the office backup${r.officePhotos ? `; ${r.officePhotos} photo${r.officePhotos > 1 ? "s are" : " is"} in the office Google Drive` : ""}.`, 9, "italic", [102, 112, 133]);
     if (s.notes) text(`Delivery instructions: ${s.notes}`, 9, "normal", [102, 112, 133]);
     if (r.loc) text(`Phone location when recorded: ${r.loc.lat.toFixed(5)}, ${r.loc.lng.toFixed(5)} (±${Math.round(r.loc.acc)} m)`, 9, "normal", [102, 112, 133]);
     y += 2;

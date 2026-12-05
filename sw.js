@@ -1,7 +1,7 @@
 // Keeps the driver page and its libraries on the phone, so the page still
 // opens (and photos/PDFs still work) with no signal or after a reload.
 // Map tiles are not stored; they just appear when there's signal.
-const CACHE = "driver-page-v2";
+const CACHE = "driver-page-v3";
 const ASSETS = [
   "./",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
