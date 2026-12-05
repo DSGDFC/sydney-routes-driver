@@ -495,7 +495,7 @@ async function restoreFromOffice() {
   for (const r of data.rows) {
     if (pods.has(r.seq) || pending.has(r.seq) || !route.stops.some((s) => s.seq === r.seq)) continue;
     const rec = { key: forKey, seq: r.seq, status: r.status === "delivered" ? "delivered" : "failed", reason: r.reason || "", recipient: r.recipient || "", note: r.note || "",
-      at: r.at || new Date().toISOString(), photos: [], loc: null, restored: true, officePhotos: Number(r.photos) || 0 };
+      at: r.at || new Date().toISOString(), photos: [], loc: null, restored: true, officePhotos: parseInt(r.photos, 10) || 0 };
     await putPod(rec);
     pods.set(r.seq, rec);
     n++;
