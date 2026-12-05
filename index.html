@@ -79,6 +79,10 @@
 .donebox { background: #ecfdf3; color: #054f31; border: 1px solid #abefc6; }
 .warnbox .btn, .donebox .btn { margin-top: 6px; }
 .restored { color: #667085; font-weight: normal; }
+.whobox { margin: 0 0 10px; padding: 12px; border-radius: 8px; background: #eef4ff; border: 1px solid #c7d7fe; display: grid; gap: 8px; }
+.whobox input { font: inherit; font-size: 16px; padding: 9px 10px; border: 1px solid #d0d5dd; border-radius: 8px; }
+.wholine { margin: 0 0 10px; font-size: 14px; color: #475467; }
+button.link { background: none; border: 0; color: #1d4ed8; font: inherit; padding: 0 4px; cursor: pointer; text-decoration: underline; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #1c2430; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 14px; z-index: 3000; max-width: 90vw; }
 </style>
 </head>
@@ -106,6 +110,7 @@
       <label>Photos</label>
       <div class="photos" id="photos"></div>
     </div>
+    <div class="field"><label for="podBy">Delivered by</label><input type="text" id="podBy" autocomplete="name" maxlength="60" placeholder="Your name"></div>
     <div class="field"><label for="recipient">Received by (optional)</label><input type="text" id="recipient" autocomplete="off" placeholder="Name"></div>
     <div class="field"><label for="podNote">Note (optional)</label><textarea id="podNote" rows="2" placeholder="e.g. Left with neighbour at no. 14"></textarea></div>
     <div class="loc" id="locStatus"></div>
@@ -234,14 +239,23 @@ const tripKey = (r) => `${r.id}-${r.d}`;
 
 // ------------------------------------------------------------------ route view
 let route, key, pods = new Map(), map, layer, sheetUrl = "";
+// Who's doing this trip: asked on first open (pre-filled with the planner's
+// assignment, or this phone's usual driver), changeable at any time. Each
+// delivery also keeps who recorded it, so a handed-over trip stays accurate.
+let who = "", assigned = "", askWho = false;
+const myName = () => { try { return localStorage.getItem("sr-me") || ""; } catch { return ""; } };
+const cleanName = (v) => String(v || "").replace(/\s+/g, " ").trim().slice(0, 60);
 
-async function showRoute(payloadText, linkSheet) {
+async function showRoute(payloadText, linkSheet, linkAssigned) {
   const p = await decodePayload(payloadText);
   route = toRoute(p);
   key = tripKey(route);
   const existing = await getRoute(key);
   sheetUrl = linkSheet || existing?.sheet || "";
-  await putRoute({ key, payload: payloadText, sheet: sheetUrl, name: route.name, title: route.title, date: route.date, stops: route.stops.length, saved: existing?.saved || Date.now() });
+  assigned = cleanName(linkAssigned) || existing?.assigned || "";
+  who = existing?.who || "";
+  askWho = !who;
+  await putRoute({ ...existing, key, payload: payloadText, sheet: sheetUrl, assigned, who, name: route.name, title: route.title, date: route.date, stops: route.stops.length, saved: existing?.saved || Date.now() });
   pods = new Map((await getPods(key)).map((r) => [r.seq, r]));
   document.documentElement.style.setProperty("--c", route.colour);
   document.title = `${route.name} · route`;
@@ -258,6 +272,15 @@ async function showRoute(payloadText, linkSheet) {
   }
   renderRoute();
   restoreFromOffice().then((n) => { if (n) { renderRoute(); toast(`${n} earlier record${n > 1 ? "s" : ""} restored from the office backup`); } });
+}
+
+async function setWho(name) {
+  who = cleanName(name);
+  if (!who) return;
+  askWho = false;
+  try { localStorage.setItem("sr-me", who); } catch {}
+  const rec = await getRoute(key);
+  if (rec) await putRoute({ ...rec, who });
 }
 
 function toast(msg) {
@@ -284,6 +307,13 @@ function renderRoute() {
   const ios = /iPhone|iPad/.test(navigator.userAgent), browser = ios ? "Safari" : "Chrome";
   if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|MicroMessenger|LinkedInApp|GSA\/|TikTok|musical_ly/i.test(navigator.userAgent))
     html += `<div class="warnbox"><b>Open this in ${browser}.</b> You're in another app's built-in browser, which keeps its own copy of your deliveries and can lose it. <button class="btn" data-act="copylink">Copy link</button> then paste it into ${browser}.</div>`;
+  if (askWho) {
+    const guess = who || assigned || myName();
+    html += `<form class="whobox" id="whoForm"><b>Who's doing this trip?</b>${assigned ? `<div class="hint">Planned for ${esc(assigned)}</div>` : ""}
+      <input type="text" id="whoName" value="${esc(guess)}" placeholder="Your name" autocomplete="name" maxlength="60" required>
+      <button class="btn primary" type="submit">${guess ? "That's me" : "Start"}</button>${who ? `<button class="btn" type="button" data-act="whocancel">Cancel</button>` : ""}
+      <div class="hint">Your name goes on each delivery you record.</div></form>`;
+  } else html += `<div class="wholine">Driver: <b>${esc(who)}</b> <button class="link" data-act="who">Change</button></div>`;
   if (sheetUrl) html += `<div class="sync" id="sync"></div>`;
   if (!remaining.length && route.stops.length) html += `<div class="donebox"><b>All ${route.stops.length} stops recorded.</b> ${sheetUrl ? "They're backed up to the office; make" : "Make"} the PDF now to keep a copy. <button class="btn primary" data-act="pdf">Make PDF</button></div>`;
   html += route.stops.map((s) => {
@@ -291,10 +321,11 @@ function renderRoute() {
     let status = "";
     if (r) {
       const thumbs = r.photos?.length ? `<span class="thumbs">${r.photos.map((b) => `<img src="${blobUrl(b)}" alt="">`).join("")}</span>` : "";
+      const by = r.by && r.by !== who ? ` <span class="restored">· by ${esc(r.by)}</span>` : "";
       const office = r.restored ? ` <span class="restored">· restored${r.officePhotos ? `, ${r.officePhotos} photo${r.officePhotos > 1 ? "s" : ""} in office Drive` : ""}</span>` : "";
       status = r.status === "delivered"
-        ? `<div class="status ok">✓ Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${office} ${thumbs}</div>`
-        : `<div class="status bad">✗ Not delivered · ${esc(r.reason)}${office} ${thumbs}</div>`;
+        ? `<div class="status ok">✓ Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${by}${office} ${thumbs}</div>`
+        : `<div class="status bad">✗ Not delivered · ${esc(r.reason)}${by}${office} ${thumbs}</div>`;
     }
     return `<div class="card ${r ? "done" : ""} ${next && next.seq === s.seq ? "next" : ""}" id="s${s.seq}">
       <div class="row"><div class="seq">${s.seq}</div>
@@ -325,12 +356,20 @@ function drawMap() {
     .on("click", () => document.getElementById(`s${s.seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" })).addTo(layer));
 }
 
+$("#main").addEventListener("submit", async (e) => {
+  if (e.target.id !== "whoForm") return;
+  e.preventDefault();
+  await setWho($("#whoName").value);
+  renderRoute();
+});
 $("#main").addEventListener("click", async (e) => {
   const t = e.target.closest("button");
-  if (!t) return;
+  if (!t || (t.form && t.type === "submit")) return; // the "who" form handles its own submit
   if (t.dataset.seq) openSheet(route.stops.find((s) => s.seq === Number(t.dataset.seq)));
   else if (t.dataset.act === "pdf") makePdf(route, pods, t);
   else if (t.dataset.act === "copylink") navigator.clipboard?.writeText(location.href).then(() => (t.textContent = "Copied"), () => prompt("Copy this link:", location.href));
+  else if (t.dataset.act === "who") { askWho = true; renderRoute(); $("#whoName")?.select(); }
+  else if (t.dataset.act === "whocancel") { askWho = false; renderRoute(); }
   else if (t.dataset.act === "home") { location.hash = ""; location.reload(); }
 });
 
@@ -345,6 +384,7 @@ function openSheet(stop) {
   $("#reason").value = draft.reason || "Nobody home";
   $("#recipient").value = draft.recipient || "";
   $("#podNote").value = draft.note || "";
+  $("#podBy").value = draft.by || who || assigned || myName();
   $("#sheetClear").hidden = !existing;
   setStatus(draft.status);
   renderPhotos();
@@ -396,6 +436,9 @@ $("#sheetCancel").addEventListener("click", closeSheet);
 $("#sheetBg").addEventListener("click", (e) => { if (e.target.id === "sheetBg") closeSheet(); });
 $("#sheetSave").addEventListener("click", async () => {
   const rec = { ...draft, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim() };
+  rec.by = cleanName($("#podBy").value);
+  if (!rec.by) { $("#podBy").focus(); $("#podBy").placeholder = "Your name is needed"; return; }
+  if (!who) { await setWho(rec.by); }
   if (rec.restored && rec.photos.length) { delete rec.restored; delete rec.officePhotos; } // new photos replace the office's
   rec.at ||= new Date().toISOString();
   try { await putPod(rec); } catch (err) { alert(`Couldn't save: ${err.message}`); return; }
@@ -434,6 +477,7 @@ async function buildRow(item) {
   return {
     id: item.id, trip_key: item.key, seq: item.seq, ...item.meta,
     status: !rec ? "Removed" : rec.status === "delivered" ? "Delivered" : "Not delivered",
+    driver: rec?.by || "",
     reason: rec?.reason || "", recipient: rec?.recipient || "", note: rec?.note || "", at: rec?.at || new Date().toISOString(),
     photos: await Promise.all((rec?.photos || []).map(blobToBase64)),
     keep_photos: !!rec?.restored, // restored records have no photos here: leave the office's copies alone
@@ -494,7 +538,7 @@ async function restoreFromOffice() {
   let n = 0;
   for (const r of data.rows) {
     if (pods.has(r.seq) || pending.has(r.seq) || !route.stops.some((s) => s.seq === r.seq)) continue;
-    const rec = { key: forKey, seq: r.seq, status: r.status === "delivered" ? "delivered" : "failed", reason: r.reason || "", recipient: r.recipient || "", note: r.note || "",
+    const rec = { key: forKey, seq: r.seq, status: r.status === "delivered" ? "delivered" : "failed", reason: r.reason || "", recipient: r.recipient || "", note: r.note || "", by: r.driver || "",
       at: r.at || new Date().toISOString(), photos: [], loc: null, restored: true, officePhotos: parseInt(r.photos, 10) || 0 };
     await putPod(rec);
     pods.set(r.seq, rec);
@@ -537,6 +581,8 @@ async function buildPdf(rt, podMap) {
 
   text("Proof of delivery", 18, "bold");
   text(`${rt.name}${rt.title ? ` · ${rt.title}` : ""}${rt.date ? ` · ${rt.date}` : ""}`, 11);
+  const drivers = [...new Set(records.map((r) => r?.by).filter(Boolean))];
+  if (drivers.length) text(`Driver${drivers.length > 1 ? "s" : ""}: ${drivers.join(", ")}`, 11);
   text(`${delivered} delivered · ${failed} not delivered · ${rt.stops.length - delivered - failed} not recorded · made ${new Date().toLocaleString()}`, 10, "normal", [102, 112, 133]);
   y += 3;
   for (const [i, s] of rt.stops.entries()) {
@@ -558,6 +604,7 @@ async function buildPdf(rt, podMap) {
     if (s.window) facts.push(`window ${s.window[0] || "…"}–${s.window[1] || "…"}`);
     if (s.demand) facts.push(`qty ${s.demand}`);
     text(facts.join(" · "), 9, "normal", [102, 112, 133]);
+    if (r.by) text(`Delivered by: ${r.by}`, 10);
     if (r.recipient) text(`Received by: ${r.recipient}`, 10);
     if (r.note) text(`Note: ${r.note}`, 10);
     if (r.restored) text(`Restored from the office backup${r.officePhotos ? `; ${r.officePhotos} photo${r.officePhotos > 1 ? "s are" : " is"} in the office Google Drive` : ""}.`, 9, "italic", [102, 112, 133]);
@@ -605,7 +652,7 @@ async function showHome() {
   const counts = await Promise.all(trips.map((t) => getPods(t.key).then((p) => p.length)));
   $("#main").innerHTML = trips.length
     ? trips.map((t, i) => `<div class="trip"><h3>${esc(t.name)}${t.title ? ` · ${esc(t.title)}` : ""}</h3>
-        <div class="hint">${esc(t.date || new Date(t.saved).toLocaleDateString())} · ${counts[i]} of ${t.stops} stops recorded</div>
+        <div class="hint">${esc(t.date || new Date(t.saved).toLocaleDateString())}${t.who ? ` · ${esc(t.who)}` : ""} · ${counts[i]} of ${t.stops} stops recorded</div>
         <div class="btns"><a class="btn primary" href="#r=${t.payload}">Open</a><button class="btn" data-pdf="${esc(t.key)}">Make PDF</button><button class="btn" data-del="${esc(t.key)}">Delete</button></div></div>`).join("")
       + `<p class="hint">Trips, deliveries and photos are kept on this phone only. Deleting a trip removes its photos too.</p>`
     : `<p class="hint">No trips yet. Open the route link your planner sent you.</p>`;
@@ -634,7 +681,10 @@ addEventListener("hashchange", () => location.reload());
     const m = location.hash.match(/[#&]r=([\w-]+)/);
     const u = location.hash.match(/[#&]u=([^&]+)/);
     const sheet = u ? decodeURIComponent(u[1]) : "";
-    if (m) await showRoute(m[1], /^https:\/\/script\.google(usercontent)?\.com\//.test(sheet) || /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(sheet) ? sheet : "");
+    const a = location.hash.match(/[#&]a=([^&]+)/);
+    let assignedName = "";
+    try { assignedName = a ? decodeURIComponent(a[1]) : ""; } catch {}
+    if (m) await showRoute(m[1], /^https:\/\/script\.google(usercontent)?\.com\//.test(sheet) || /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(sheet) ? sheet : "", assignedName);
     else await showHome();
     syncNow(); // anything left from earlier, e.g. sent with no signal
   } catch (err) {
