@@ -35,6 +35,7 @@
   .time small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
   .note { background: #fffaeb; border-radius: 6px; padding: 6px 8px; font-size: 14px; margin-top: 8px; }
   .meta { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .order { font-size: 13px; font-weight: 600; margin-top: 2px; }
   .status { margin-top: 8px; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
   .thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -207,8 +208,8 @@ function toRoute(p) {
   return {
     id: p.id, d: p.d, name: p.n, colour: p.c, title: p.t, date: p.dt, leave: p.lv, finish: p.fin, km: p.km,
     start: p.s && { lat: p.s[0], lng: p.s[1], label: p.s[2] }, end: p.e && { lat: p.e[0], lng: p.e[1], label: p.e[2] },
-    stops: p.st.map(([seq, name, address, lat, lng, arrive, w0, w1, service_min, demand, notes]) =>
-      ({ seq, name, address, lat, lng, arrive, window: w0 || w1 ? [w0, w1] : null, service_min, demand, notes })),
+    stops: p.st.map(([seq, name, address, lat, lng, arrive, w0, w1, service_min, demand, notes, order_no, order_ref]) =>
+      ({ seq, name, address, lat, lng, arrive, window: w0 || w1 ? [w0, w1] : null, service_min, demand, notes, order_no: order_no || "", order_ref: order_ref || "" })),
     line: p.g ? decodePolyline(p.g) : null,
   };
 }
@@ -290,6 +291,8 @@ function toast(msg) {
   setTimeout(() => t.remove(), 5000);
 }
 
+const orderText = (s) => [s.order_no && `Order ${s.order_no}`, s.order_ref && `Ref ${s.order_ref}`].filter(Boolean).join(" · ");
+
 function pin(text, cls) { return L.divIcon({ className: "", html: `<div class="pin ${cls}">${esc(text)}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }); }
 
 function renderRoute() {
@@ -329,7 +332,7 @@ function renderRoute() {
     }
     return `<div class="card ${r ? "done" : ""} ${next && next.seq === s.seq ? "next" : ""}" id="s${s.seq}">
       <div class="row"><div class="seq">${s.seq}</div>
-        <div class="info"><div class="name">${esc(s.name || s.address)}</div>${s.name ? `<div class="addr">${esc(s.address)}</div>` : ""}
+        <div class="info"><div class="name">${esc(s.name || s.address)}</div>${s.name ? `<div class="addr">${esc(s.address)}</div>` : ""}${orderText(s) ? `<div class="order">${esc(orderText(s))}</div>` : ""}
           <div class="meta">${s.window ? `Window ${esc(s.window[0] || "…")}–${esc(s.window[1] || "…")} · ` : ""}${s.service_min ? `${Math.round(s.service_min)} min on site` : ""}${s.demand ? ` · qty ${esc(s.demand)}` : ""}</div></div>
         <div class="time">${esc(s.arrive)}<small>ETA</small></div></div>
       ${s.notes ? `<div class="note">${esc(s.notes)}</div>` : ""}
@@ -379,7 +382,7 @@ let draft = null;
 function openSheet(stop) {
   const existing = pods.get(stop.seq);
   draft = existing ? { ...existing, photos: [...(existing.photos || [])] } : { key, seq: stop.seq, status: "delivered", reason: "Nobody home", recipient: "", note: "", photos: [], at: null, loc: null };
-  $("#sheetTitle").textContent = `Stop ${stop.seq} · ${stop.name || stop.address}`;
+  $("#sheetTitle").textContent = `Stop ${stop.seq} · ${stop.name || stop.address}${stop.order_no ? ` · Order ${stop.order_no}` : ""}`;
   $("#sheetAddr").textContent = stop.name ? stop.address : "";
   $("#reason").value = draft.reason || "Nobody home";
   $("#recipient").value = draft.recipient || "";
@@ -465,7 +468,7 @@ let syncing = false, syncAgain = false, lastSyncError = "";
 async function queueUpdate(seq) {
   if (!sheetUrl) return;
   const s = route.stops.find((x) => x.seq === seq);
-  const meta = { plan: route.title || "", trip: route.name, name: s?.name || "", address: s?.address || "" };
+  const meta = { plan: route.title || "", trip: route.name, name: s?.name || "", address: s?.address || "", order_no: s?.order_no || "", order_ref: s?.order_ref || "" };
   try { await putOutbox({ id: `${key}:${seq}`, url: sheetUrl, key, seq, meta, queued: Date.now() }); } catch {}
   syncNow();
 }
@@ -589,7 +592,7 @@ async function buildPdf(rt, podMap) {
     const r = records[i];
     const st = !r ? "Not recorded" : r.status === "delivered" ? `Delivered ${fmtDateTime(r.at)}` : `Not delivered (${r.reason}) ${fmtDateTime(r.at)}`;
     const colour = !r ? [102, 112, 133] : r.status === "delivered" ? [6, 118, 71] : [180, 35, 24];
-    text(`${s.seq}. ${s.name ? `${s.name}, ` : ""}${s.address}`, 10, "bold");
+    text(`${s.seq}. ${s.order_no ? `Order ${s.order_no} · ` : ""}${s.name ? `${s.name}, ` : ""}${s.address}`, 10, "bold");
     y -= 1; text(st, 9, "normal", colour);
   }
 
@@ -598,6 +601,7 @@ async function buildPdf(rt, podMap) {
     if (!r) continue;
     doc.addPage(); y = M;
     text(`Stop ${s.seq}: ${s.name || s.address}`, 14, "bold");
+    if (orderText(s)) text(orderText(s), 11, "bold");
     if (s.name) text(s.address, 10);
     text(r.status === "delivered" ? `Delivered ${fmtDateTime(r.at)}` : `Not delivered: ${r.reason} (${fmtDateTime(r.at)})`, 11, "bold", r.status === "delivered" ? [6, 118, 71] : [180, 35, 24]);
     const facts = [`Planned arrival ${s.arrive}`];
