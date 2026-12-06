@@ -312,7 +312,8 @@ function renderRoute() {
     const wps = bulk.slice(0, -1).map((s) => `${s.lat},${s.lng}`).join("|");
     html += `<a class="btn wide" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&waypoints=${encodeURIComponent(wps)}&travelmode=driving" target="_blank" rel="noopener">Next ${bulk.length} stops in Google Maps</a>`;
   }
-  html += `<button class="btn" data-act="pdf">Make PDF</button><button class="btn" data-act="home">All trips</button></div>`;
+  // Once every stop is recorded the green box below has the (only) Make PDF button
+  html += `${remaining.length || !route.stops.length ? `<button class="btn" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
   const ios = /iPhone|iPad/.test(navigator.userAgent), browser = ios ? "Safari" : "Chrome";
   if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|MicroMessenger|LinkedInApp|GSA\/|TikTok|musical_ly/i.test(navigator.userAgent))
     html += `<div class="warnbox"><b>Open this in ${browser}.</b> You're in another app's built-in browser, which keeps its own copy of your deliveries and can lose it. <button class="btn" data-act="copylink">Copy link</button> then paste it into ${browser}.</div>`;

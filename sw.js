@@ -1,7 +1,8 @@
 // Keeps the driver page and its libraries on the phone, so the page still
-// opens (and photos/PDFs still work) with no signal or after a reload.
+// opens (and photos/PDFs still work) with no signal or after a reload, while
+// an updated page is picked up on the first load with signal.
 // Map tiles are not stored; they just appear when there's signal.
-const CACHE = "driver-page-v7";
+const CACHE = "driver-page-v8";
 const ASSETS = [
   "./",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
@@ -27,7 +28,6 @@ self.addEventListener("fetch", (e) => {
   const isPage = req.mode === "navigate";
   const isAsset = ASSETS.some((a) => a.startsWith("http") && req.url === a);
   if (!isPage && !isAsset) return; // map tiles etc: normal network
-  // Use the saved copy straight away; refresh it in the background when online.
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const key = isPage ? new URL("./", self.registration.scope).href : req;
@@ -35,8 +35,14 @@ self.addEventListener("fetch", (e) => {
       const fresh = fetch(req).then((res) => {
         if (res.ok) cache.put(key, res.clone());
         return res;
-      }).catch(() => cached);
-      return cached || fresh;
+      });
+      // Libraries: the saved copy straight away (they never change).
+      if (!isPage) return cached || fresh.catch(() => cached);
+      // The page itself: the latest version when there's signal, so an update shows on
+      // the first reload; the saved copy if the network fails or takes over 4 seconds.
+      if (!cached) return fresh;
+      const slow = new Promise((res) => setTimeout(() => res(cached), 4000));
+      return Promise.race([fresh.catch(() => cached), slow]);
     }),
   );
 });
