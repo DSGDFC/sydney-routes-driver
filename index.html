@@ -133,9 +133,9 @@ button.link { background: none; border: 0; color: #1d4ed8; font: inherit; paddin
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 "use strict";
-/* Driver page. Everything lives on this phone: the route arrives inside the
-   link (after "#r="), and deliveries + photos are kept in this browser's
-   storage until the driver makes the PDF. Nothing is uploaded anywhere. */
+/* Driver page. The route arrives inside the link (after "#r="); deliveries and
+   photos are kept in this browser's storage. With office backup (&u= in the
+   link) each delivery is also sent to the office Google Sheet + Drive. */
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -185,6 +185,10 @@ const allOutbox = () => store("outbox", "readonly", (s) => req(s.getAll()));
 const deleteOutbox = (id) => store("outbox", "readwrite", (s) => req(s.delete(id)));
 
 async function deleteTrip(key) {
+  // Unsent updates for this trip are dropped too: sent after the records are gone,
+  // they'd tell the office the deliveries were removed.
+  const unsent = (await allOutbox()).filter((x) => x.key === key);
+  await store("outbox", "readwrite", (s) => Promise.all(unsent.map((x) => req(s.delete(x.id)))));
   const pods = await getPods(key);
   await store("pod", "readwrite", (s) => Promise.all(pods.map((p) => req(s.delete([key, p.seq])))));
   await store("routes", "readwrite", (s) => req(s.delete(key)));
@@ -470,7 +474,7 @@ $("#sheetClear").addEventListener("click", async () => {
 // Each save or removal puts that stop in the outbox. The outbox is sent in the
 // background (the stop's latest record, photos included) and cleared once the
 // office confirms. The office keeps one row per stop, so repeats are harmless.
-let syncing = false, syncAgain = false, lastSyncError = "";
+let syncRun = null, syncAgain = false, lastSyncError = "";
 
 async function queueUpdate(seq) {
   if (!sheetUrl) return;
@@ -509,30 +513,34 @@ async function post(url, row) {
   }
 }
 
-async function syncNow() {
-  if (syncing) { syncAgain = true; return; }
-  syncing = true; syncAgain = false;
-  try {
-    for (let item of await allOutbox()) {
-      if (item.row) { // queued by the previous version of this page
-        item = { id: item.id, url: item.url, key: item.id.slice(0, item.id.lastIndexOf(":")), seq: item.row.seq, meta: { plan: item.row.plan, trip: item.row.trip, name: item.row.name, address: item.row.address }, queued: item.queued };
-        await putOutbox(item);
-      }
-      try {
-        await post(item.url, await buildRow(item));
-        lastSyncError = "";
-        // Only clear it if no newer update for this stop arrived meanwhile.
-        const now = (await allOutbox()).find((x) => x.id === item.id);
-        if (now && now.queued === item.queued) await deleteOutbox(item.id);
-      } catch (err) {
-        lastSyncError = !navigator.onLine ? "" : err instanceof TypeError ? "can't reach the office yet, will keep trying" : err.message;
-        break;
-      }
+// Returns a promise for the whole run, so a caller (Make PDF) can wait for an
+// upload that's already under way rather than finding it "not sent yet".
+function syncNow() {
+  if (syncRun) { syncAgain = true; return syncRun; }
+  syncRun = (async () => {
+    try {
+      do { syncAgain = false; await syncOnce(); } while (syncAgain && !lastSyncError); // more was queued while sending
+    } finally { syncRun = null; showSync(); }
+  })();
+  return syncRun;
+}
+
+async function syncOnce() {
+  for (let item of await allOutbox()) {
+    if (item.row) { // queued by the previous version of this page
+      item = { id: item.id, url: item.url, key: item.id.slice(0, item.id.lastIndexOf(":")), seq: item.row.seq, meta: { plan: item.row.plan, trip: item.row.trip, name: item.row.name, address: item.row.address }, queued: item.queued };
+      await putOutbox(item);
     }
-  } finally {
-    syncing = false;
-    showSync();
-    if (syncAgain && !lastSyncError) syncNow(); // something was queued while sending
+    try {
+      await post(item.url, await buildRow(item));
+      lastSyncError = "";
+      // Only clear it if no newer update for this stop arrived meanwhile.
+      const now = (await allOutbox()).find((x) => x.id === item.id);
+      if (now && now.queued === item.queued) await deleteOutbox(item.id);
+    } catch (err) {
+      lastSyncError = !navigator.onLine ? "" : err instanceof TypeError ? "can't reach the office yet, will keep trying" : err.message;
+      break;
+    }
   }
 }
 
@@ -566,9 +574,9 @@ async function showSync() {
   el.textContent = `${waiting} record${waiting > 1 ? "s" : ""} waiting to back up${!navigator.onLine ? " (no signal: saved on this phone, will send later)" : lastSyncError ? ` (${lastSyncError})` : "…"}`;
 }
 
-addEventListener("online", syncNow);
+addEventListener("online", () => syncNow());
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
-setInterval(syncNow, 60000);
+setInterval(() => syncNow(), 60000);
 
 // ------------------------------------------------------------------ PDF
 function blobToDataUrl(blob) { return new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); }); }
@@ -721,7 +729,7 @@ async function showHome() {
     ? trips.map((t, i) => `<div class="trip"><h3>${esc(t.name)}${t.title ? ` · ${esc(t.title)}` : ""}</h3>
         <div class="hint">${esc(t.date || new Date(t.saved).toLocaleDateString())}${t.who ? ` · ${esc(t.who)}` : ""} · ${counts[i]} of ${t.stops} stops recorded</div>
         <div class="btns"><a class="btn primary" href="#r=${t.payload}">Open</a><button class="btn" data-pdf="${esc(t.key)}">Make PDF</button><button class="btn" data-del="${esc(t.key)}">Delete</button></div></div>`).join("")
-      + `<p class="hint">Trips, deliveries and photos are kept on this phone only. Deleting a trip removes its photos too.</p>`
+      + `<p class="hint">Trips, deliveries and photos are kept on this phone${trips.some((t) => t.sheet) ? " (and, where office backup is on, in the office sheet)" : " only"}. Deleting a trip removes it and its photos from this phone.</p>`
     : `<p class="hint">No trips yet. Open the route link your planner sent you.</p>`;
 }
 $("#main").addEventListener("click", async (e) => {
@@ -732,8 +740,13 @@ $("#main").addEventListener("click", async (e) => {
     const rt = toRoute(await decodePayload(trip.payload));
     const pm = new Map((await getPods(trip.key)).map((r) => [r.seq, r]));
     await makePdf(rt, pm, t, trip.sheet ? { url: trip.sheet, key: trip.key } : null);
-  } else if (t.dataset.del && confirm("Delete this trip and all its delivery photos from this phone?")) {
-    await deleteTrip(t.dataset.del);
+  } else if (t.dataset.del) {
+    const unsentFor = async () => (await allOutbox().catch(() => [])).filter((x) => x.key === t.dataset.del).length;
+    if (await unsentFor()) { t.textContent = "Backing up…"; await syncNow(); }
+    const n = await unsentFor();
+    const msg = n ? `${n} deliver${n > 1 ? "ies haven't" : "y hasn't"} reached the office backup yet${navigator.onLine ? "" : " (no signal)"}. Deleting now loses ${n > 1 ? "them" : "it"} for good.\n\nDelete this trip and its photos from this phone anyway?`
+      : "Delete this trip and all its delivery photos from this phone?";
+    if (confirm(msg)) await deleteTrip(t.dataset.del);
     showHome();
   }
 });
@@ -747,7 +760,8 @@ addEventListener("hashchange", () => location.reload());
     if (!("DecompressionStream" in window)) throw new Error("This browser is too old to open route links. Please update your phone's software.");
     const m = location.hash.match(/[#&]r=([\w-]+)/);
     const u = location.hash.match(/[#&]u=([^&]+)/);
-    const sheet = u ? decodeURIComponent(u[1]) : "";
+    let sheet = "";
+    try { sheet = u ? decodeURIComponent(u[1]) : ""; } catch {}
     const a = location.hash.match(/[#&]a=([^&]+)/);
     let assignedName = "";
     try { assignedName = a ? decodeURIComponent(a[1]) : ""; } catch {}
