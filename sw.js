@@ -2,7 +2,7 @@
 // opens (and photos/PDFs still work) with no signal or after a reload, while
 // an updated page is picked up on the first load with signal.
 // Map tiles are not stored; they just appear when there's signal.
-const CACHE = "driver-page-v13";
+const CACHE = "driver-page-v14";
 const ASSETS = [
   "./",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
@@ -37,7 +37,8 @@ self.addEventListener("fetch", (e) => {
       // Libraries: the saved copy straight away (they never change), so they aren't
       // downloaded again on every open.
       if (!isPage && cached) return cached;
-      const fresh = fetch(req).then((res) => {
+      // The page skips the browser's 10-minute HTTP cache (GitHub Pages) so an update shows on the next open.
+      const fresh = fetch(isPage ? new Request(req, { cache: "no-cache" }) : req).then((res) => {
         if (res.ok || res.type === "opaque") cache.put(key, res.clone());
         return res.ok || !cached ? res : cached; // a server error page doesn't replace the saved copy
       });
