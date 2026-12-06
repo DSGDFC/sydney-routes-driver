@@ -2,7 +2,7 @@
 // opens (and photos/PDFs still work) with no signal or after a reload, while
 // an updated page is picked up on the first load with signal.
 // Map tiles are not stored; they just appear when there's signal.
-const CACHE = "driver-page-v12";
+const CACHE = "driver-page-v13";
 const ASSETS = [
   "./",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
@@ -27,7 +27,7 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const isPage = req.mode === "navigate";
   // The lettering (Google Fonts) is saved the first time it loads, so it still shows offline.
-  const isFont = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(req.url);
+  const isFont = /^https:\/\/(fonts\.(googleapis|gstatic)\.com|(api|cdn)\.fontshare\.com)\//.test(req.url);
   const isAsset = isFont || ASSETS.some((a) => a.startsWith("http") && req.url === a);
   if (!isPage && !isAsset) return; // map tiles etc: normal network
   e.respondWith(
