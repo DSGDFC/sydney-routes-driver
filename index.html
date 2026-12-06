@@ -6,91 +6,134 @@
 <meta name="referrer" content="no-referrer">
 <title>My route</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;700;800&display=swap">
+<meta name="theme-color" content="#0e5a3a">
 <style>
-  :root { --c: #2563eb; --line: #e4e7ec; --muted: #667085; --text: #1c2430; --bg: #f6f7f9; --ok: #067647; --bad: #b42318;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--text); }
+  /* Guide Sign: sign green guides, yellow warns, blue informs, red stops. Light ground for sunlight. */
+  @font-face { font-family: "SR Dot"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"), local("Roboto"); unicode-range: U+00B7; }
+  :root { --c: #1f4e9c; --green: #0e5a3a; --green-deep: #0a4a2f; --green-soft: #e3efe8; --green-tint: #bfd9cb;
+    --yellow: #f4c20d; --yellow-soft: #fdf4cf; --yellow-edge: #d9a800; --yellow-ink: #4a3a00;
+    --blue: #1f4e9c; --blue-soft: #e6edf8; --line: #d3dcd6; --hair: #e4eae6; --muted: #4d6157; --text: #10211a; --bg: #eef2ef;
+    --ok: #0e7a4a; --bad: #b3261e; --bad-soft: #fbeae8;
+    font-family: "SR Dot", Overpass, -apple-system, "Helvetica Neue", Roboto, sans-serif; font-size: 16px; line-height: 1.4; color: var(--text);
+    accent-color: var(--green); -webkit-tap-highlight-color: transparent; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
+  body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); -webkit-font-smoothing: antialiased; }
+  ::selection { background: var(--green-tint); }
   button, input, select, textarea { font: inherit; color: inherit; }
-  header { background: var(--c); color: #fff; padding: 14px 16px; position: sticky; top: 0; z-index: 1000; }
-  header h1 { margin: 0; font-size: 19px; }
-  header p { margin: 2px 0 0; opacity: .9; font-size: 13px; }
-  .progress { height: 4px; background: rgba(255,255,255,.3); border-radius: 2px; margin-top: 8px; }
-  .progress div { height: 100%; background: #fff; border-radius: 2px; width: 0; transition: width .3s; }
-  #map { height: 30vh; background: #e5e7eb; }
-  main { padding: 12px 16px 32px; }
-  .toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+  :focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+  header { background: var(--green); color: #fff; padding: 14px 18px 14px; padding-top: calc(14px + env(safe-area-inset-top)); position: sticky; top: 0; z-index: 1000; }
+  header::after { content: ""; position: absolute; inset: 5px; top: calc(5px + env(safe-area-inset-top)); border: 1.5px solid rgba(255,255,255,.85); border-radius: 4px; pointer-events: none; }
+  header h1 { margin: 0; font-size: 21px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+  header h1[data-n]::before { content: attr(data-n); flex: none; display: inline-grid; place-items: center; width: 30px; height: 33px; padding-bottom: 5px; background: var(--c); color: #fff; font-size: 14px; font-weight: 800; clip-path: polygon(0 0,100% 0,100% 68%,50% 100%,0 68%); box-shadow: none; outline: 2px solid #fff; }
+  header p { margin: 3px 0 0; color: var(--green-tint); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .progress { height: 6px; background: rgba(255,255,255,.22); border-radius: 3px; margin-top: 10px; overflow: hidden; }
+  .progress div { height: 100%; background: #fff; width: 0; transition: width .4s cubic-bezier(.2,.8,.2,1); }
+  #map { height: 24vh; background: #e4eae2; }
+  main { padding: 14px 14px 36px; }
+  .toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 4px; }
   .toolbar .wide { grid-column: 1 / -1; }
-  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
-  .card.next { border: 2px solid var(--c); }
-  .card.done { background: #fbfcfd; }
-  .row { display: flex; gap: 10px; align-items: flex-start; }
-  .seq { background: var(--c); color: #fff; border-radius: 50%; min-width: 30px; height: 30px; display: grid; place-items: center; font-weight: 700; }
-  .done .seq { background: #98a2b3; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 10px; }
+  .card.done { background: #f7f9f8; border-color: var(--hair); padding: 10px 12px; }
+  .card.done .row { align-items: center; }
+  .card.done .seq { min-width: 28px; height: 28px; font-size: 14px; }
+  .card.done .name { font-size: 15px; }
+  .card.done .order { font-size: 13px; }
+  .card.done .status { margin-top: 3px; font-size: 14px; }
+  .btn.small { flex: 0 0 auto; min-height: 44px; padding: 8px 14px; font-size: 15px; }
+  .ahead { margin: -2px 0 12px; }
+  .ic { flex: none; vertical-align: -3px; }
+  .card.done .name { color: var(--muted); }
+  .row { display: flex; gap: 12px; align-items: flex-start; }
+  .seq { background: var(--c); color: #fff; border-radius: 50%; min-width: 32px; height: 32px; display: grid; place-items: center; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .done .seq { background: #9aa9a1; }
   .info { flex: 1; min-width: 0; }
-  .name { font-weight: 600; font-size: 16px; }
-  .addr { color: var(--muted); font-size: 14px; margin-top: 2px; }
-  .time { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .time small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
-  .note { background: #fffaeb; border-radius: 6px; padding: 6px 8px; font-size: 14px; margin-top: 8px; }
-  .meta { color: var(--muted); font-size: 13px; margin-top: 4px; }
-  .order { font-size: 13px; font-weight: 600; margin-top: 2px; }
-  .status { margin-top: 8px; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .name { font-weight: 800; font-size: 17px; line-height: 1.25; }
+  .addr { color: var(--muted); font-size: 15px; margin-top: 2px; }
+  .time { text-align: right; font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums; }
+  .time small { display: block; font-weight: 600; color: var(--muted); font-size: 11px; letter-spacing: .06em; }
+  .note { background: var(--yellow-soft); border: 1px solid var(--yellow-edge); color: var(--yellow-ink); border-radius: 6px; padding: 8px 10px; font-size: 15px; margin-top: 10px; }
+  .meta { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .meta:empty { display: none; }
+  .order { font-size: 14px; font-weight: 800; margin-top: 3px; }
+  .status { margin-top: 10px; font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
   .thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
   .thumbs img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
-  .btns { display: flex; gap: 8px; margin-top: 10px; }
-  .btn { flex: 1; text-align: center; padding: 11px 8px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--text); text-decoration: none; font-weight: 600; font-size: 15px; cursor: pointer; }
-  .btn.primary { background: var(--c); border-color: var(--c); color: #fff; }
+  .btns { display: flex; gap: 8px; margin-top: 12px; }
+  .btn { flex: 1; display: grid; place-items: center; text-align: center; min-height: 50px; padding: 10px 8px; border-radius: 8px; border: 1.5px solid var(--line); background: #fff; color: var(--green); text-decoration: none; font-weight: 800; font-size: 16px; cursor: pointer; }
+  .btn:active { transform: translateY(1px); }
+  .card .btns { flex-wrap: wrap; }
+  .card .btns:has(> :nth-child(3)) .btn.primary { flex-basis: 100%; }
+  .btn.primary { background: var(--green); border-color: var(--green); color: #fff; }
   .btn:disabled { opacity: .5; }
-  .end { text-align: center; color: var(--muted); padding: 8px 0 16px; font-size: 14px; }
-  .hint { color: var(--muted); font-size: 13px; line-height: 1.4; }
-  .pin { background: var(--c); color: #fff; border: 2px solid #fff; border-radius: 50%; width: 24px; height: 24px; display: grid; place-items: center; font-size: 11px; font-weight: 700; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
-  .pin.done { background: #98a2b3; }
-  .pin.depot { border-radius: 5px; background: #111827; }
-  .error { padding: 40px 16px; text-align: center; color: var(--bad); }
+
+  /* The next stop is the guide sign: green panel, white border, everything big. */
+  .card.next { background: var(--green); color: #fff; border: 0; padding: 18px 16px 16px; position: relative; box-shadow: 0 2px 4px rgba(16,33,26,.12), 0 10px 24px rgba(14,90,58,.22); }
+  .card.next::after { content: ""; position: absolute; inset: 5px; border: 1.5px solid rgba(255,255,255,.85); border-radius: 5px; pointer-events: none; }
+  .card.next .seq { background: #fff; color: var(--green); min-width: 34px; height: 34px; font-size: 17px; }
+  .card.next .name { font-size: 22px; }
+  .card.next .addr, .card.next .meta, .card.next .time small { color: var(--green-tint); }
+  .card.next .time { font-size: 22px; }
+  .card.next .order { color: #fff; }
+  .card.next .btn { position: relative; z-index: 1; background: transparent; border-color: rgba(255,255,255,.7); color: #fff; }
+  .card.next .btn.primary { background: #fff; border-color: #fff; color: var(--green); }
+
+  .end { text-align: center; color: var(--muted); padding: 10px 0 16px; font-size: 15px; font-weight: 600; }
+  .hint { color: var(--muted); font-size: 14px; line-height: 1.45; }
+  .pin { background: var(--c); color: #fff; border: 2px solid #fff; border-radius: 50%; width: 24px; height: 24px; display: grid; place-items: center; font: 800 11px/1 "SR Dot", Overpass, Arial, sans-serif; box-shadow: 0 1px 3px rgba(16,33,26,.4); }
+  .pin.done { background: #9aa9a1; }
+  .pin.depot { border-radius: 4px; background: var(--green); }
+  .error { padding: 40px 16px; text-align: center; color: var(--bad); font-weight: 700; }
 
   /* delivery sheet */
-  .sheet-bg { position: fixed; inset: 0; background: rgba(16,24,40,.45); z-index: 2000; display: flex; align-items: flex-end; }
-  .sheet { background: #fff; width: 100%; max-height: 92vh; overflow-y: auto; border-radius: 14px 14px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
-  .sheet h2 { margin: 0 0 2px; font-size: 18px; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 14px 0; }
-  .seg button { border: 0; background: #fff; padding: 11px; font-weight: 600; cursor: pointer; }
+  .sheet-bg { position: fixed; inset: 0; background: rgba(16,33,26,.5); z-index: 2000; display: flex; align-items: flex-end; }
+  .sheet { background: #fff; width: 100%; max-height: 92vh; overflow-y: auto; border-radius: 14px 14px 0 0; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); }
+  .sheet h2 { margin: 0 0 2px; font-size: 19px; font-weight: 800; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1.5px solid var(--line); border-radius: 8px; overflow: hidden; margin: 14px 0; }
+  .seg button { border: 0; background: #fff; min-height: 50px; padding: 11px; font-weight: 800; cursor: pointer; color: var(--muted); }
+  .seg button + button { border-left: 1.5px solid var(--line); }
   .seg button.on.ok { background: var(--ok); color: #fff; }
   .seg button.on.bad { background: var(--bad); color: #fff; }
-  .field { margin-bottom: 12px; }
-  .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
-  .field input[type=text], .field select, .field textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fff; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 14px; font-weight: 700; color: var(--muted); margin-bottom: 5px; }
+  .field input[type=text], .field select, .field textarea { width: 100%; border: 1.5px solid var(--line); border-radius: 8px; padding: 11px; background: #fff; font-size: 16px; }
+  .field input:focus, .field select:focus, .field textarea:focus, .whobox input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
   .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .photos .ph { position: relative; aspect-ratio: 1; }
   .photos img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
-  .photos .rm { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; }
-  .add-photo { aspect-ratio: 1; border: 2px dashed var(--line); border-radius: 8px; display: grid; place-items: center; text-align: center; color: var(--c); font-weight: 600; font-size: 14px; cursor: pointer; padding: 6px; }
-  .loc { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+  .photos .rm { position: absolute; top: 4px; right: 4px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(16,33,26,.75); color: #fff; display: grid; place-items: center; cursor: pointer; }
+  .add-photo { gap: 4px; aspect-ratio: 1; border: 2px dashed #b9cfc2; background: var(--green-soft); border-radius: 8px; display: grid; place-items: center; text-align: center; color: var(--green); font-weight: 800; font-size: 15px; cursor: pointer; padding: 6px; }
+  .loc { font-size: 13px; color: var(--muted); margin-bottom: 12px; }
 
   /* home */
-  .trip { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
-  .trip h3 { margin: 0 0 2px; font-size: 16px; }
-.sync { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
-.sync.ok { background: #ecfdf3; color: #067647; }
-.sync.wait { background: #fffaeb; color: #93370d; }
-.warnbox, .donebox { margin: 0 0 10px; padding: 10px; border-radius: 8px; font-size: 14px; }
-.warnbox { background: #fef3f2; color: #912018; border: 1px solid #fecdca; }
-.donebox { background: #ecfdf3; color: #054f31; border: 1px solid #abefc6; }
-.warnbox .btn, .donebox .btn { margin-top: 6px; }
-.restored { color: #667085; font-weight: normal; }
+  .trip { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 10px; }
+  .trip h3 { margin: 0 0 2px; font-size: 17px; font-weight: 800; }
+.sync { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; padding: 9px 12px; border-radius: 6px; font-size: 14px; font-weight: 600; }
+.sync.ok { background: var(--green-soft); color: var(--green); }
+.sync.wait { background: var(--yellow-soft); color: var(--yellow-ink); border: 1px solid var(--yellow-edge); }
+.warnbox, .donebox { margin: 0 0 12px; padding: 12px; border-radius: 8px; font-size: 15px; }
+.warnbox { background: #fdf3c4; color: var(--ink, #10211a); border: 1px solid #f4c20d; border-left: 6px solid #f4c20d; }
+.donebox { background: var(--green-soft); color: var(--green); border: 1.5px solid var(--green); }
+.warnbox .btn, .donebox .btn { margin-top: 8px; }
+.restored { color: var(--muted); font-weight: 600; }
 .pdfready { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2000;
-  background: #fff; border: 1px solid #abefc6; border-radius: 12px; padding: 12px; box-shadow: 0 8px 24px rgba(16,24,40,.18); }
-.pdfready b { display: block; color: #054f31; }
-.pdfready span { font-size: 13px; color: #667085; word-break: break-word; }
-.pdfready .btns { margin-top: 8px; }
-.pdfready .btns [data-r=close] { flex: 0 0 44px; }
-.whobox { margin: 0 0 10px; padding: 12px; border-radius: 8px; background: #eef4ff; border: 1px solid #c7d7fe; display: grid; gap: 8px; }
-.whobox input { font: inherit; font-size: 16px; padding: 9px 10px; border: 1px solid #d0d5dd; border-radius: 8px; }
-.wholine { margin: 0 0 10px; font-size: 14px; color: #475467; }
-button.link { background: none; border: 0; color: #1d4ed8; font: inherit; padding: 0 4px; cursor: pointer; text-decoration: underline; }
-.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #1c2430; color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 14px; z-index: 3000; max-width: 90vw; }
+  background: #fff; border: 1.5px solid var(--green); border-radius: 10px; padding: 14px; box-shadow: 0 2px 4px rgba(16,33,26,.1), 0 12px 28px rgba(16,33,26,.2); }
+.pdfready b { display: block; color: var(--green); font-weight: 800; }
+.pdfready span { font-size: 14px; color: var(--muted); word-break: break-word; }
+.pdfready .btns { margin-top: 10px; }
+.pdfready .btns [data-r=close] { flex: 0 0 50px; }
+.whobox { margin: 0 0 12px; padding: 12px; border-radius: 8px; background: var(--blue-soft); border: 1px solid #c3d2ea; display: grid; gap: 8px; }
+.whobox label { font-size: 15px; }
+.whobox .hint { display: block; font-size: 13px; }
+.whorow { display: flex; gap: 8px; }
+.whorow input { flex: 1; min-width: 0; font: inherit; font-size: 17px; padding: 10px 11px; border: 1.5px solid var(--line); border-radius: 8px; background: #fff; }
+.whorow .btn { flex: 0 0 auto; padding: 10px 16px; }
+.wholine { margin: 0 0 12px; font-size: 15px; color: var(--muted); }
+button.link { background: none; border: 0; color: var(--blue); font: inherit; font-weight: 700; padding: 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--text); color: #fff; padding: 12px 16px; border-radius: 8px; font-size: 15px; font-weight: 600; z-index: 3000; max-width: 90vw; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
@@ -282,6 +325,7 @@ async function showRoute(payloadText, linkSheet, linkAssigned) {
   document.documentElement.style.setProperty("--c", route.colour);
   document.title = `${route.name} · route`;
   $("#title").textContent = route.name;
+  $("#title").dataset.n = Number(String(route.d).split(".")[0]) + 1 || "";
   $("#sub").textContent = `${route.stops.length} stops · leave ${route.leave} · ${route.km} km${route.title ? ` · ${route.title}` : ""}`;
   $("#progress").hidden = false;
   if (window.L) {
@@ -312,6 +356,9 @@ function toast(msg) {
   setTimeout(() => t.remove(), 5000);
 }
 
+// One small drawn icon set (16px grid, 1.8 stroke), so no text characters stand in for icons.
+const ICONS = { check: "M3 8.5l3 3 7-7", close: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10" };
+const icon = (n) => `<svg class="ic" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="${ICONS[n]}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const orderText = (s) => [s.order_no && `Order ${s.order_no}`, s.order_ref && `Ref ${s.order_ref}`].filter(Boolean).join(" · ");
 
 function pin(text, cls) { return L.divIcon({ className: "", html: `<div class="pin ${cls}">${esc(text)}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }); }
@@ -321,23 +368,22 @@ function renderRoute() {
   const remaining = route.stops.filter((s) => !pods.has(s.seq));
   const next = remaining[0];
   $("#bar").style.width = `${(100 * pods.size) / Math.max(1, route.stops.length)}%`;
-  let html = `<div class="toolbar">`;
+  let html = "", ahead = "";
   if (remaining.length > 1) {
     const bulk = remaining.slice(0, 4), dest = bulk[bulk.length - 1];
     const wps = bulk.slice(0, -1).map((s) => `${s.lat},${s.lng}`).join("|");
-    html += `<a class="btn wide" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&waypoints=${encodeURIComponent(wps)}&travelmode=driving" target="_blank" rel="noopener">Next ${bulk.length} stops in Google Maps</a>`;
+    ahead = `<a class="btn wide ahead" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&waypoints=${encodeURIComponent(wps)}&travelmode=driving" target="_blank" rel="noopener">Next ${bulk.length} stops in Google Maps</a>`;
   }
-  // Once every stop is recorded the green box below has the (only) Make PDF button
-  html += `${remaining.length || !route.stops.length ? `<button class="btn" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
+  // Once every stop is recorded the green box above the list has the (only) Make PDF button
+  const toolbar = `<div class="toolbar">${remaining.length || !route.stops.length ? `<button class="btn" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
   const ios = /iPhone|iPad/.test(navigator.userAgent), browser = ios ? "Safari" : "Chrome";
   if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|MicroMessenger|LinkedInApp|GSA\/|TikTok|musical_ly/i.test(navigator.userAgent))
     html += `<div class="warnbox"><b>Open this in ${browser}.</b> You're in another app's built-in browser, which keeps its own copy of your deliveries and can lose it. <button class="btn" data-act="copylink">Copy link</button> then paste it into ${browser}.</div>`;
   if (askWho) {
     const guess = who || assigned || myName();
-    html += `<form class="whobox" id="whoForm"><b>Who's doing this trip?</b>${assigned ? `<div class="hint">Planned for ${esc(assigned)}</div>` : ""}
-      <input type="text" id="whoName" value="${esc(guess)}" placeholder="Your name" autocomplete="name" maxlength="60" required>
-      <button class="btn primary" type="submit">${guess ? "That's me" : "Start"}</button>${who ? `<button class="btn" type="button" data-act="whocancel">Cancel</button>` : ""}
-      <div class="hint">Your name goes on each delivery you record.</div></form>`;
+    html += `<form class="whobox" id="whoForm"><label for="whoName"><b>Who's doing this trip?</b> <span class="hint">Your name goes on each delivery${assigned ? ` · planned for ${esc(assigned)}` : ""}</span></label>
+      <div class="whorow"><input type="text" id="whoName" value="${esc(guess)}" placeholder="Your name" autocomplete="name" maxlength="60" required>
+      <button class="btn primary" type="submit">${guess ? "That's me" : "Start"}</button>${who ? `<button class="btn" type="button" data-act="whocancel">Cancel</button>` : ""}</div></form>`;
   } else html += `<div class="wholine">Driver: <b>${esc(who)}</b> <button class="link" data-act="who">Change</button></div>`;
   if (sheetUrl) html += `<div class="sync" id="sync"></div>`;
   if (!remaining.length && route.stops.length) html += `<div class="donebox"><b>All ${route.stops.length} stops recorded.</b> ${sheetUrl ? "They're backed up to the office; make" : "Make"} the PDF now to keep a copy. <button class="btn primary" data-act="pdf">Make PDF</button></div>`;
@@ -349,10 +395,15 @@ function renderRoute() {
       const by = r.by && r.by !== who ? ` <span class="restored">· by ${esc(r.by)}</span>` : "";
       const office = r.restored ? ` <span class="restored">· restored${r.officePhotos ? `, ${r.officePhotos} photo${r.officePhotos > 1 ? "s" : ""} in office Drive` : ""}</span>` : "";
       status = r.status === "delivered"
-        ? `<div class="status ok">✓ Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${by}${office} ${thumbs}</div>`
-        : `<div class="status bad">✗ Not delivered · ${esc(r.reason)}${by}${office} ${thumbs}</div>`;
+        ? `<div class="status ok">${icon("check")} Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${by}${office} ${thumbs}</div>`
+        : `<div class="status bad">${icon("close")} Not delivered · ${esc(r.reason)}${by}${office} ${thumbs}</div>`;
     }
-    return `<div class="card ${r ? "done" : ""} ${next && next.seq === s.seq ? "next" : ""}" id="s${s.seq}">
+    // A recorded stop folds to one line, so the next stop rises up the screen as the day goes on.
+    if (r) return `<div class="card done" id="s${s.seq}"><div class="row"><div class="seq">${s.seq}</div>
+        <div class="info"><div class="name">${esc(s.name || s.address)}</div>${orderText(s) ? `<div class="order">${esc(orderText(s))}</div>` : ""}${status}</div>
+        <button class="btn small" data-seq="${s.seq}">Edit</button></div></div>`;
+    const isNext = next && next.seq === s.seq;
+    return `<div class="card ${isNext ? "next" : ""}" id="s${s.seq}">
       <div class="row"><div class="seq">${s.seq}</div>
         <div class="info"><div class="name">${esc(s.name || s.address)}</div>${s.name ? `<div class="addr">${esc(s.address)}</div>` : ""}${orderText(s) ? `<div class="order">${esc(orderText(s))}</div>` : ""}
           <div class="meta">${s.window ? `Window ${esc(s.window[0] || "…")}–${esc(s.window[1] || "…")} · ` : ""}${s.service_min ? `${Math.round(s.service_min)} min on site` : ""}${s.demand ? ` · qty ${esc(s.demand)}` : ""}</div></div>
@@ -361,10 +412,10 @@ function renderRoute() {
       ${status}
       <div class="btns">
         ${r ? "" : `<a class="btn" href="${gmaps(s)}" target="_blank" rel="noopener">Navigate</a><a class="btn" href="${amaps(s)}" target="_blank" rel="noopener">Apple Maps</a>`}
-        <button class="btn ${r ? "" : "primary"}" data-seq="${s.seq}">${r ? "Edit" : "Record delivery"}</button>
-      </div></div>`;
+        <button class="btn primary" data-seq="${s.seq}">Record delivery</button>
+      </div></div>${isNext ? ahead : ""}`;
   }).join("");
-  html += `<div class="end">${route.end ? `Then back to ${esc(route.end.label || "start")} · ` : ""}planned finish ${esc(route.finish)}</div>
+  html += `${toolbar}<div class="end">${route.end ? `Then back to ${esc(route.end.label || "start")} · ` : ""}planned finish ${esc(route.finish)}</div>
     <p class="hint">${sheetUrl ? "Deliveries and photos are saved on this phone and backed up to the office as you go." : "Deliveries and photos are saved on this phone only (no office backup is set up), so make the PDF after the trip: phones can clear saved website data."} Always open trips in ${browser}, not a private tab${ios ? ", and add this page to your Home Screen (Share → Add to Home Screen) so iPhone keeps its records" : ""}.</p>`;
   $("#main").innerHTML = html;
   drawMap();
@@ -429,8 +480,8 @@ document.querySelector(".seg").addEventListener("click", (e) => { const b = e.ta
 
 function renderPhotos() {
   const box = $("#photos");
-  box.innerHTML = draft.photos.map((b, i) => `<div class="ph"><img src="${blobUrl(b)}" alt="Photo ${i + 1}"><button type="button" class="rm" data-i="${i}" aria-label="Remove photo">×</button></div>`).join("")
-    + `<label class="add-photo">＋ Take or add photo<input type="file" accept="image/*" multiple hidden id="photoInput"></label>`;
+  box.innerHTML = draft.photos.map((b, i) => `<div class="ph"><img src="${blobUrl(b)}" alt="Photo ${i + 1}"><button type="button" class="rm" data-i="${i}" aria-label="Remove photo">${icon("close")}</button></div>`).join("")
+    + `<label class="add-photo">${icon("plus")} Take or add photo<input type="file" accept="image/*" multiple hidden id="photoInput"></label>`;
   $("#photoInput").addEventListener("change", async (e) => {
     const files = [...e.target.files];
     e.target.value = "";
@@ -580,7 +631,7 @@ async function showSync() {
   const el = document.getElementById("sync");
   if (!el) return;
   const waiting = (await allOutbox().catch(() => [])).filter((x) => x.id.startsWith(`${key}:`)).length;
-  if (!waiting) { el.className = "sync ok"; el.textContent = pods.size ? "✓ Everything is backed up to the office" : "Each delivery is backed up to the office as you go"; return; }
+  if (!waiting) { el.className = "sync ok"; el.innerHTML = pods.size ? `${icon("check")} Everything is backed up to the office` : "Each delivery is backed up to the office as you go"; return; }
   el.className = "sync wait";
   el.textContent = `${waiting} record${waiting > 1 ? "s" : ""} waiting to back up${!navigator.onLine ? " (no signal: saved on this phone, will send later)" : lastSyncError ? ` (${lastSyncError})` : "…"}`;
 }
@@ -698,7 +749,7 @@ function pdfReady(file) {
   bar.className = "pdfready";
   bar.innerHTML = `<div><b>PDF ready</b><span>${esc(file.name)} · also saved in the office</span></div>
     <div class="btns"><button class="btn primary" data-r="share">${navigator.canShare?.({ files: [file] }) ? "Share or save" : "Save"}</button>
-    <a class="btn" href="${url}" target="_blank" rel="noopener">Open</a><button class="btn" data-r="close" aria-label="Close">×</button></div>`;
+    <a class="btn" href="${url}" target="_blank" rel="noopener">Open</a><button class="btn" data-r="close" aria-label="Close">${icon("close")}</button></div>`;
   bar.addEventListener("click", async (e) => {
     const r = e.target.closest("button")?.dataset.r;
     if (r === "share") await sharePdf(file);
@@ -732,6 +783,7 @@ async function makePdf(rt, podMap, button, office) {
 // ------------------------------------------------------------------ trips on this phone
 async function showHome() {
   $("#title").textContent = "Your trips";
+  delete $("#title").dataset.n;
   $("#sub").textContent = "Saved on this phone";
   $("#progress").hidden = true;
   const trips = (await allRoutes()).sort((a, b) => b.saved - a.saved);
@@ -781,6 +833,7 @@ addEventListener("hashchange", () => location.reload());
     syncNow(); // anything left from earlier, e.g. sent with no signal
   } catch (err) {
     $("#title").textContent = "Route unavailable";
+    delete $("#title").dataset.n;
     $("#progress").hidden = true;
     $("#main").innerHTML = `<div class="error">${esc(err.message || "This route link is damaged. Ask for it to be sent again.")}</div>`;
   }

@@ -2,7 +2,7 @@
 // opens (and photos/PDFs still work) with no signal or after a reload, while
 // an updated page is picked up on the first load with signal.
 // Map tiles are not stored; they just appear when there's signal.
-const CACHE = "driver-page-v10";
+const CACHE = "driver-page-v12";
 const ASSETS = [
   "./",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
@@ -26,7 +26,9 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const isPage = req.mode === "navigate";
-  const isAsset = ASSETS.some((a) => a.startsWith("http") && req.url === a);
+  // The lettering (Google Fonts) is saved the first time it loads, so it still shows offline.
+  const isFont = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(req.url);
+  const isAsset = isFont || ASSETS.some((a) => a.startsWith("http") && req.url === a);
   if (!isPage && !isAsset) return; // map tiles etc: normal network
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
@@ -36,7 +38,7 @@ self.addEventListener("fetch", (e) => {
       // downloaded again on every open.
       if (!isPage && cached) return cached;
       const fresh = fetch(req).then((res) => {
-        if (res.ok) cache.put(key, res.clone());
+        if (res.ok || res.type === "opaque") cache.put(key, res.clone());
         return res.ok || !cached ? res : cached; // a server error page doesn't replace the saved copy
       });
       if (!cached) return fresh;
