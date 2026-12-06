@@ -268,6 +268,17 @@ async function showRoute(payloadText, linkSheet, linkAssigned) {
   askWho = !who;
   await putRoute({ ...existing, key, payload: payloadText, sheet: sheetUrl, assigned, who, name: route.name, title: route.title, date: route.date, stops: route.stops.length, saved: existing?.saved || Date.now() });
   pods = new Map((await getPods(key)).map((r) => [r.seq, r]));
+  // A newer link for the same trip can carry corrected order no./ref: re-send the
+  // stops already recorded, so the office sheet (and its PDFs) show the new ones.
+  if (existing?.payload && existing.payload !== payloadText) {
+    try {
+      const old = new Map(toRoute(await decodePayload(existing.payload)).stops.map((s) => [s.seq, s]));
+      for (const s of route.stops) {
+        const o = old.get(s.seq);
+        if (o && pods.has(s.seq) && (o.order_no !== s.order_no || o.order_ref !== s.order_ref)) queueUpdate(s.seq);
+      }
+    } catch {}
+  }
   document.documentElement.style.setProperty("--c", route.colour);
   document.title = `${route.name} · route`;
   $("#title").textContent = route.name;
