@@ -38,7 +38,7 @@ self.addEventListener("fetch", (e) => {
       // downloaded again on every open.
       if (!isPage && cached) return cached;
       // The page skips the browser's 10-minute HTTP cache (GitHub Pages) so an update shows on the next open.
-      const fresh = fetch(isPage ? new Request(req, { cache: "no-cache" }) : req).then((res) => {
+      const fresh = (isPage ? fetch(req.url, { cache: "no-cache" }) : fetch(req)).then((res) => {
         if (res.ok || res.type === "opaque") cache.put(key, res.clone());
         return res.ok || !cached ? res : cached; // a server error page doesn't replace the saved copy
       });
