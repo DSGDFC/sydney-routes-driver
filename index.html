@@ -102,7 +102,8 @@
   .photos .ph { position: relative; aspect-ratio: 1; }
   .photos img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
   .photos .rm { position: absolute; top: 4px; right: 4px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(0,38,62,.75); color: #fff; display: grid; place-items: center; cursor: pointer; }
-  .add-photo { gap: 4px; aspect-ratio: 1; border: 2px dashed #a9d6e8; background: var(--green-soft); border-radius: 8px; display: grid; place-items: center; text-align: center; color: var(--green); font-weight: 800; font-size: 15px; cursor: pointer; padding: 6px; }
+  .photos .add-photo { margin: 0; aspect-ratio: 1; border: 2px dashed #a9d6e8; background: var(--green-soft); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; color: var(--green); font-weight: 800; font-size: 15px; cursor: pointer; padding: 6px; }
+  .photos .add-photo .ic { width: 26px; height: 26px; }
   .loc { font-size: 14px; color: var(--muted); margin-bottom: 12px; }
 
   /* home */
@@ -355,7 +356,8 @@ function toast(msg) {
 }
 
 // One small drawn icon set (16px grid, 1.8 stroke), so no text characters stand in for icons.
-const ICONS = { check: "M3 8.5l3 3 7-7", close: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10" };
+const ICONS = { check: "M3 8.5l3 3 7-7", close: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10",
+  camera: "M2 5.5h3l1.3-2h3.4l1.3 2h3v7.5H2zM8 7.2a2.3 2.3 0 1 0 0 4.6a2.3 2.3 0 1 0 0-4.6", image: "M2.5 3h11v10h-11zM2.5 11l3.5-3.5 3 3 2-2 2.5 2.5M10.5 6.2h.01" };
 const icon = (n) => `<svg class="ic" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="${ICONS[n]}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const orderText = (s) => [s.order_no && `Order ${s.order_no}`, s.order_ref && `Ref ${s.order_ref}`].filter(Boolean).join(" · ");
 
@@ -479,15 +481,18 @@ document.querySelector(".seg").addEventListener("click", (e) => { const b = e.ta
 function renderPhotos() {
   const box = $("#photos");
   box.innerHTML = draft.photos.map((b, i) => `<div class="ph"><img src="${blobUrl(b)}" alt="Photo ${i + 1}"><button type="button" class="rm" data-i="${i}" aria-label="Remove photo">${icon("close")}</button></div>`).join("")
-    + `<label class="add-photo">${icon("plus")} Take or add photo<input type="file" accept="image/*" multiple hidden id="photoInput"></label>`;
-  $("#photoInput").addEventListener("change", async (e) => {
+    // Two tiles: "Take photo" opens the camera straight away (capture), "Choose photo" opens the
+    // gallery. Android's picker doesn't offer the camera on its own, so both are always shown.
+    + `<label class="add-photo">${icon("camera")} Take photo<input type="file" accept="image/*" capture="environment" hidden class="photoInput"></label>`
+    + `<label class="add-photo">${icon("image")} Choose photo<input type="file" accept="image/*" multiple hidden class="photoInput"></label>`;
+  box.querySelectorAll(".photoInput").forEach((inp) => inp.addEventListener("change", async (e) => {
     const files = [...e.target.files];
     e.target.value = "";
     for (const f of files) {
       try { draft.photos.push(await compressPhoto(f)); } catch (err) { alert(err.message); }
     }
     renderPhotos();
-  });
+  }));
 }
 $("#photos").addEventListener("click", (e) => {
   if (!e.target.classList.contains("rm")) return;
