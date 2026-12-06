@@ -80,6 +80,12 @@
 .donebox { background: #ecfdf3; color: #054f31; border: 1px solid #abefc6; }
 .warnbox .btn, .donebox .btn { margin-top: 6px; }
 .restored { color: #667085; font-weight: normal; }
+.pdfready { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2000;
+  background: #fff; border: 1px solid #abefc6; border-radius: 12px; padding: 12px; box-shadow: 0 8px 24px rgba(16,24,40,.18); }
+.pdfready b { display: block; color: #054f31; }
+.pdfready span { font-size: 13px; color: #667085; word-break: break-word; }
+.pdfready .btns { margin-top: 8px; }
+.pdfready .btns [data-r=close] { flex: 0 0 44px; }
 .whobox { margin: 0 0 10px; padding: 12px; border-radius: 8px; background: #eef4ff; border: 1px solid #c7d7fe; display: grid; gap: 8px; }
 .whobox input { font: inherit; font-size: 16px; padding: 9px 10px; border: 1px solid #d0d5dd; border-radius: 8px; }
 .wholine { margin: 0 0 10px; font-size: 14px; color: #475467; }
@@ -369,7 +375,7 @@ $("#main").addEventListener("click", async (e) => {
   const t = e.target.closest("button");
   if (!t || (t.form && t.type === "submit")) return; // the "who" form handles its own submit
   if (t.dataset.seq) openSheet(route.stops.find((s) => s.seq === Number(t.dataset.seq)));
-  else if (t.dataset.act === "pdf") makePdf(route, pods, t);
+  else if (t.dataset.act === "pdf") makePdf(route, pods, t, sheetUrl ? { url: sheetUrl, key } : null);
   else if (t.dataset.act === "copylink") navigator.clipboard?.writeText(location.href).then(() => (t.textContent = "Copied"), () => prompt("Copy this link:", location.href));
   else if (t.dataset.act === "who") { askWho = true; renderRoute(); $("#whoName")?.select(); }
   else if (t.dataset.act === "whocancel") { askWho = false; renderRoute(); }
@@ -628,21 +634,77 @@ async function buildPdf(rt, podMap) {
   return doc.output("blob");
 }
 
-async function makePdf(rt, podMap, button) {
+// With office backup the PDF is made by the office script (the company layout, also
+// saved in the trip's Drive folder) and sent back here; the basic one made on this
+// phone is the fallback when the office can't be reached, and for trips without backup.
+async function officePdf(office, button) {
+  const waiting = async () => (await allOutbox().catch(() => [])).filter((x) => x.key === office.key).length;
+  if (await waiting()) {
+    if (button) button.textContent = "Sending deliveries to the office…";
+    await syncNow();
+    const n = await waiting();
+    if (n) throw new Error(`${n} deliver${n > 1 ? "ies haven't" : "y hasn't"} reached the office yet${navigator.onLine ? "" : " (no signal)"}.`);
+  }
+  if (button) button.textContent = "Making PDF in the office (up to a minute)…";
+  let data;
+  try {
+    data = await fetch(`${office.url}?pdf=${encodeURIComponent(office.key)}`).then((r) => r.json());
+  } catch {
+    throw new Error(navigator.onLine ? "Couldn't reach the office." : "No signal.");
+  }
+  if (!data?.ok) throw new Error(data?.error || "The office couldn't make the PDF.");
+  if (!data.pdf) throw new Error("The office script is an older version without PDFs for phones.");
+  const bin = atob(data.pdf), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new File([bytes], data.name || "Proof of delivery.pdf", { type: "application/pdf" });
+}
+
+async function sharePdf(file) {
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: "Proof of delivery" }); return; }
+    catch (err) { if (err.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+function pdfReady(file) {
+  document.getElementById("pdfReady")?.remove();
+  const url = URL.createObjectURL(file);
+  const bar = document.createElement("div");
+  bar.id = "pdfReady";
+  bar.className = "pdfready";
+  bar.innerHTML = `<div><b>PDF ready</b><span>${esc(file.name)} · also saved in the office</span></div>
+    <div class="btns"><button class="btn primary" data-r="share">${navigator.canShare?.({ files: [file] }) ? "Share or save" : "Save"}</button>
+    <a class="btn" href="${url}" target="_blank" rel="noopener">Open</a><button class="btn" data-r="close" aria-label="Close">×</button></div>`;
+  bar.addEventListener("click", async (e) => {
+    const r = e.target.closest("button")?.dataset.r;
+    if (r === "share") await sharePdf(file);
+    if (r === "close") { bar.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+  });
+  document.body.appendChild(bar);
+}
+
+async function makePdf(rt, podMap, button, office) {
   const label = button?.textContent;
   if (button) { button.disabled = true; button.textContent = "Making PDF…"; }
   try {
-    const blob = await buildPdf(rt, podMap);
-    const safe = `${rt.name} ${rt.date || ""}`.trim().replace(/[^\w -]+/g, "").replace(/\s+/g, "-");
-    const file = new File([blob], `proof-of-delivery-${safe}.pdf`, { type: "application/pdf" });
-    if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: "Proof of delivery" }); return; }
-      catch (err) { if (err.name === "AbortError") return; }
+    let file = null;
+    if (office) {
+      try { file = await officePdf(office, button); }
+      catch (err) {
+        if (!confirm(`${err.message}\n\nMake a basic PDF on this phone instead? (The office one can be made later from the sheet.)`)) return;
+        if (button) button.textContent = "Making PDF…";
+      }
     }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(file); a.download = file.name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    if (!file) {
+      const blob = await buildPdf(rt, podMap);
+      const safe = `${rt.name} ${rt.date || ""}`.trim().replace(/[^\w -]+/g, "").replace(/\s+/g, "-");
+      file = new File([blob], `proof-of-delivery-${safe}.pdf`, { type: "application/pdf" });
+      await sharePdf(file);
+    } else pdfReady(file); // the wait used up the tap; sharing needs a fresh one
   } catch (err) { alert(err.message); }
   finally { if (button) { button.disabled = false; button.textContent = label; } }
 }
@@ -668,7 +730,7 @@ $("#main").addEventListener("click", async (e) => {
     const trip = await getRoute(t.dataset.pdf);
     const rt = toRoute(await decodePayload(trip.payload));
     const pm = new Map((await getPods(trip.key)).map((r) => [r.seq, r]));
-    await makePdf(rt, pm, t);
+    await makePdf(rt, pm, t, trip.sheet ? { url: trip.sheet, key: trip.key } : null);
   } else if (t.dataset.del && confirm("Delete this trip and all its delivery photos from this phone?")) {
     await deleteTrip(t.dataset.del);
     showHome();
