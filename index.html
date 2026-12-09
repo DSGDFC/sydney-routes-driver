@@ -120,6 +120,9 @@
 .donebox { background: var(--green-soft); color: var(--green); border: 1.5px solid var(--green); }
 .warnbox .btn, .donebox .btn { margin-top: 8px; }
 .restored { color: var(--muted); font-weight: 600; }
+.inapp { margin: 12px 14px 0; padding: 12px; border-radius: 8px; background: #fdf3c4; border: 2px solid #f4c20d; color: var(--ink); font-size: 15px; }
+.inapp b { display: block; margin-bottom: 4px; }
+.inapp .btns { margin-top: 10px; }
 .pdfready { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2000;
   background: #fff; border: 1.5px solid var(--green); border-radius: 10px; padding: 14px; box-shadow: 0 2px 4px rgba(0,38,62,.1), 0 12px 28px rgba(0,38,62,.2); }
 .pdfready b { display: block; color: var(--green); font-weight: 800; }
@@ -141,6 +144,7 @@ button.link { background: none; border: 0; color: var(--blue); font: inherit; fo
 <body>
 <header><h1 id="title">Loading…</h1><p id="sub"></p><div class="progress" id="progress"><div id="bar"></div></div></header>
 <div id="map" hidden></div>
+<div id="inapp" class="inapp" role="alert" hidden></div>
 <main id="main"></main>
 
 <div class="sheet-bg" id="sheetBg" hidden>
@@ -379,7 +383,7 @@ function renderRoute() {
   }
   // Once every stop is recorded the green box above the list has the (only) Make PDF button
   const toolbar = `<div class="toolbar">${remaining.length || !route.stops.length ? `<button class="btn" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
-  const ios = /iPhone|iPad/.test(navigator.userAgent), browser = ios ? "Safari" : "Chrome";
+  const ios = /iPhone|iPad/.test(navigator.userAgent);
   if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|MicroMessenger|LinkedInApp|GSA\/|TikTok|musical_ly/i.test(navigator.userAgent))
     html += `<div class="warnbox"><b>Open this in ${browser}.</b> You're in another app's built-in browser, which keeps its own copy of your deliveries and can lose it. <button class="btn" data-act="copylink">Copy link</button> then paste it into ${browser}.</div>`;
   if (askWho) {
@@ -419,7 +423,7 @@ function renderRoute() {
       </div></div>${isNext ? ahead : ""}`;
   }).join("");
   html += `${toolbar}<div class="end">${route.end ? `Then back to ${esc(route.end.label || "start")} · ` : ""}planned finish ${esc(route.finish)}</div>
-    <p class="hint">${sheetUrl ? "Deliveries and photos are saved on this phone and backed up to the office as you go." : "Deliveries and photos are saved on this phone only (no office backup is set up), so make the PDF after the trip: phones can clear saved website data."} Always open trips in ${browser}, not a private tab${ios ? ", and add this page to your Home Screen (Share → Add to Home Screen) so iPhone keeps its records" : ""}.</p>`;
+    <p class="hint">${sheetUrl ? "Deliveries and photos are saved on this phone and backed up to the office as you go." : "Deliveries and photos are saved on this phone only (no office backup is set up), so make the PDF after the trip: phones can clear saved website data."} Always open trips in the browser you normally use (not inside Messenger, Facebook or Instagram, and not a private tab)${ios ? ", and add this page to your Home Screen (Share → Add to Home Screen) so iPhone keeps its records" : ""}.</p>`;
   $("#main").innerHTML = html;
   drawMap();
   showSync();
@@ -838,7 +842,7 @@ async function showHome() {
   } else {
     html += local.length ? local.map((t) => card(t)).join("") : `<p class="hint">No trips yet. Open the route link your planner sent you.</p>`;
   }
-  if (local.length) html += `<p class="hint">Trips, deliveries and photos are kept on this phone${local.some((t) => t.sheet) ? " (and, where office backup is on, in the office sheet)" : " only"}. Deleting a trip removes it and its photos from this phone.</p>`;
+  if (local.length) html += `<p class="hint">Trips, deliveries and photos are kept on this phone${local.some((t) => t.sheet) ? " (and, where office backup is on, in the office sheet)" : " only"}. Deleting a trip removes it and its photos from this browser only; another browser or phone that opened it keeps its own copy, and the office keeps everything.</p>`;
   $("#main").innerHTML = html;
   if (hub && officeTrips === null) loadOfficeTrips(hub);
 }
@@ -863,17 +867,54 @@ $("#main").addEventListener("click", async (e) => {
     const unsentFor = async () => (await allOutbox().catch(() => [])).filter((x) => x.key === t.dataset.del).length;
     if (await unsentFor()) { t.textContent = "Backing up…"; await syncNow(); }
     const n = await unsentFor();
-    const msg = n ? `${n} deliver${n > 1 ? "ies haven't" : "y hasn't"} reached the office backup yet${navigator.onLine ? "" : " (no signal)"}. Deleting now loses ${n > 1 ? "them" : "it"} for good.\n\nDelete this trip and its photos from this phone anyway?`
-      : "Delete this trip and all its delivery photos from this phone?";
+    const msg = n ? `${n} deliver${n > 1 ? "ies haven't" : "y hasn't"} reached the office backup yet${navigator.onLine ? "" : " (no signal)"}. Deleting now loses ${n > 1 ? "them" : "it"} for good.\n\nDelete this trip and its photos from this browser anyway?`
+      : "Delete this trip and its delivery photos from this browser?\n\n(Only here: another browser or phone that opened it keeps its own copy, and the office backup keeps everything.)";
     if (confirm(msg)) await deleteTrip(t.dataset.del);
     showHome();
   }
 });
 addEventListener("hashchange", () => location.reload());
 
+// ------------------------------------------------------------------ in-app browsers
+// Links tapped in Messenger, Facebook, Instagram and the like open in that app's own
+// browser: its saved data is separate from the phone's usual browser and can be
+// cleared when the app closes, and it can't add a Home Screen icon. Say so, and on
+// Android offer to open the page in the usual browser (iPhone apps don't allow that).
+function inAppName() {
+  const ua = navigator.userAgent;
+  if (/Instagram/i.test(ua)) return "Instagram";
+  if (/FB_IAB\/(Orca|MESSENGER)|FBAN\/(Messenger|MessengerForiOS)|Orca-Android/i.test(ua)) return "Messenger";
+  if (/FBAN|FBAV|FB_IAB|FBIOS/i.test(ua)) return "Facebook";
+  if (/MicroMessenger/i.test(ua)) return "WeChat";
+  if (/\bLine\//.test(ua)) return "LINE";
+  if (/Snapchat/i.test(ua)) return "Snapchat";
+  if (/musical_ly|BytedanceWebview|TikTok/i.test(ua)) return "TikTok";
+  if (/LinkedInApp/i.test(ua)) return "LinkedIn";
+  if (/Android/.test(ua) && /; wv\)/.test(ua)) return "this app";
+  return "";
+}
+function showInAppWarning() {
+  const app = inAppName();
+  const box = $("#inapp");
+  if (!app || sessionStorage.getItem("sr-inapp-ok")) { box.hidden = true; return; }
+  const android = /Android/.test(navigator.userAgent);
+  // The page's #... can't ride inside an Android intent link, so it goes in ?go= and is put back on arrival.
+  const target = `${location.origin}${location.pathname}${location.hash ? `?go=${encodeURIComponent(location.hash.slice(1))}` : ""}`;
+  const intent = `intent://${target.replace(/^https?:\/\//, "")}#Intent;scheme=${location.protocol.replace(":", "")};end`;
+  box.innerHTML = `<b>You're in ${esc(app)}'s built-in browser</b>
+    Trips and deliveries saved here can be lost when ${app === "this app" ? "it" : esc(app)} closes. Open this page in the browser you normally use${android ? "" : `: tap the ••• or share button, then “Open in browser” (or “Open in Safari”)`}.
+    <div class="btns">${android ? `<a class="btn primary" href="${esc(intent)}">Open in my browser</a>` : ""}<button class="btn" data-act="inapp-ok">Stay here</button></div>`;
+  box.hidden = false;
+  box.querySelector("[data-act=inapp-ok]").addEventListener("click", () => { try { sessionStorage.setItem("sr-inapp-ok", "1"); } catch {} box.hidden = true; });
+}
+
 // ------------------------------------------------------------------ boot
 (async () => {
   try {
+    // Arrived from "Open in my browser": put the link's #... back where it belongs.
+    const go = new URLSearchParams(location.search).get("go");
+    if (go != null) history.replaceState(null, "", `${location.pathname}#${go}`);
+    showInAppWarning();
     navigator.storage?.persist?.().catch(() => {});
     if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
     if (!("DecompressionStream" in window)) throw new Error("This browser is too old to open route links. Please update your phone's software.");
