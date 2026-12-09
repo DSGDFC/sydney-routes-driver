@@ -23,7 +23,7 @@
   ::selection { background: var(--green-tint); }
   button, input, select, textarea { font: inherit; color: inherit; }
   :focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
-  header { background: var(--navy); box-shadow: inset 0 -3px 0 var(--cyan); color: #fff; padding: 14px 18px 14px; padding-top: calc(14px + env(safe-area-inset-top)); position: sticky; top: 0; z-index: 1000; }
+  header { background: var(--navy); box-shadow: inset 0 -3px 0 var(--cyan); color: #fff; padding: 14px 18px 14px; padding-top: calc(14px + env(safe-area-inset-top)); position: sticky; top: 0; z-index: 1100; }
   header h1 { margin: 0; font-size: 22px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
   header h1[data-n]::before { content: attr(data-n); flex: none; display: inline-grid; place-items: center; width: 30px; height: 33px; padding-bottom: 5px; background: var(--c); color: #fff; font-size: 14px; font-weight: 800; clip-path: polygon(0 0,100% 0,100% 68%,50% 100%,0 68%); box-shadow: none; outline: 2px solid #fff; }
   header p { margin: 3px 0 0; color: #b9d3e0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -52,6 +52,8 @@
   .addr { color: var(--muted); font-size: 16px; margin-top: 2px; }
   .time { text-align: right; font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums; }
   .time small { display: block; font-weight: 600; color: var(--muted); font-size: 12px; letter-spacing: .06em; }
+  .phones { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .phones .btn, .card.next .phones .btn { background: #fff; color: var(--navy); border-color: var(--yellow-edge); }
   .note { background: var(--yellow-soft); border: 1px solid var(--yellow-edge); color: var(--yellow-ink); border-radius: 6px; padding: 8px 10px; font-size: 15px; margin-top: 10px; }
   .meta { color: var(--muted); font-size: 14px; margin-top: 4px; }
   .meta:empty { display: none; }
@@ -151,6 +153,7 @@ button.link { background: none; border: 0; color: var(--blue); font: inherit; fo
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <h2 id="sheetTitle"></h2>
     <div class="hint" id="sheetAddr"></div>
+    <div class="note" id="sheetNote" hidden></div>
     <div class="seg">
       <button type="button" data-status="delivered" class="ok">Delivered</button>
       <button type="button" data-status="failed" class="bad">Couldn't deliver</button>
@@ -296,6 +299,27 @@ const fmtDateTime = (iso) => new Date(iso).toLocaleString([], { weekday: "short"
 const gmaps = (s) => `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=driving`;
 const amaps = (s) => `https://maps.apple.com/?daddr=${s.lat},${s.lng}&dirflg=d`;
 const tripKey = (r) => `${r.id}-${r.d}`;
+// Phone numbers in a stop's notes get a Copy button (paste into the phone app or a text).
+const PHONE = /(?:\+?61[\s-]?|0)[2-478](?:[\s-]?\d){8}\b/g;
+function phoneButtons(text) {
+  const nums = [...new Set((String(text).match(PHONE) || []).map((n) => n.replace(/[\s-]/g, "")))];
+  return nums.length ? `<div class="phones">${nums.map((n) => `<button type="button" class="btn small" data-copy="${esc(n)}">Copy ${esc(n.replace(/^(\+?61|0)(4\d\d|\d)(\d{3,4})(\d{3,4})$/, "$1$2 $3 $4"))}</button>`).join("")}</div>` : "";
+}
+function copyText(v, btn) {
+  const done = () => { const was = btn.textContent; btn.textContent = "Copied"; setTimeout(() => (btn.textContent = was), 1500); };
+  navigator.clipboard?.writeText(v).then(done, () => prompt("Copy this:", v)) ?? prompt("Copy this:", v);
+}
+// A trip's first few suburbs, to tell trips apart on the home screen.
+function placesOf(r) {
+  const out = [];
+  for (const s of r.stops) {
+    const m = String(s.address || "").match(/,\s*([^,]+?)\s+(?:NSW|ACT)\b/i) || String(s.address || "").match(/,\s*([^,]+)$/);
+    const sub = m ? m[1].trim() : "";
+    if (sub && !out.includes(sub)) out.push(sub);
+    if (out.length === 3) break;
+  }
+  return out;
+}
 
 // ------------------------------------------------------------------ route view
 let route, key, pods = new Map(), map, layer, sheetUrl = "";
@@ -314,8 +338,10 @@ async function showRoute(payloadText, linkSheet, linkAssigned) {
   sheetUrl = linkSheet || existing?.sheet || "";
   assigned = cleanName(linkAssigned) || existing?.assigned || "";
   who = existing?.who || "";
+  const hub = hubInfo(); // opened from their own app link, and the trip is theirs: no need to ask
+  if (!who && hub && (!assigned || cleanName(assigned).toLowerCase() === hub.me.toLowerCase())) who = hub.me;
   askWho = !who;
-  await putRoute({ ...existing, key, payload: payloadText, sheet: sheetUrl, assigned, who, name: route.name, title: route.title, date: route.date, stops: route.stops.length, saved: existing?.saved || Date.now() });
+  await putRoute({ ...existing, key, payload: payloadText, sheet: sheetUrl, assigned, who, name: route.name, title: route.title, date: route.date, stops: route.stops.length, places: placesOf(route), saved: existing?.saved || Date.now() });
   pods = new Map((await getPods(key)).map((r) => [r.seq, r]));
   // A newer link for the same trip can carry corrected order no./ref: re-send the
   // stops already recorded, so the office sheet (and its PDFs) show the new ones.
@@ -331,7 +357,7 @@ async function showRoute(payloadText, linkSheet, linkAssigned) {
   document.documentElement.style.setProperty("--c", route.colour);
   document.title = `${route.name} · route`;
   $("#title").textContent = route.name;
-  $("#title").dataset.n = Number(String(route.d).split(".")[0]) + 1 || "";
+  delete $("#title").dataset.n; // a route number means nothing to the driver
   $("#sub").textContent = `${route.stops.length} stops · leave ${route.leave} · ${route.km} km${route.title ? ` · ${route.title}` : ""}`;
   $("#progress").hidden = false;
   if (window.L) {
@@ -383,7 +409,7 @@ function renderRoute() {
   }
   // Once every stop is recorded the green box above the list has the (only) Make PDF button
   const toolbar = `<div class="toolbar">${remaining.length || !route.stops.length ? `<button class="btn" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
-  const ios = /iPhone|iPad/.test(navigator.userAgent);
+  const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|MicroMessenger|LinkedInApp|GSA\/|TikTok|musical_ly/i.test(navigator.userAgent))
     html += `<div class="warnbox"><b>Open this in ${browser}.</b> You're in another app's built-in browser, which keeps its own copy of your deliveries and can lose it. <button class="btn" data-act="copylink">Copy link</button> then paste it into ${browser}.</div>`;
   if (askWho) {
@@ -415,10 +441,10 @@ function renderRoute() {
         <div class="info"><div class="name">${esc(s.name || s.address)}</div>${s.name ? `<div class="addr">${esc(s.address)}</div>` : ""}${orderText(s) ? `<div class="order">${esc(orderText(s))}</div>` : ""}
           <div class="meta">${s.window ? `Window ${esc(s.window[0] || "…")}–${esc(s.window[1] || "…")} · ` : ""}${s.service_min ? `${Math.round(s.service_min)} min on site` : ""}${s.demand ? ` · qty ${esc(s.demand)}` : ""}</div></div>
         <div class="time">${esc(s.arrive)}<small>ETA</small></div></div>
-      ${s.notes ? `<div class="note">${esc(s.notes)}</div>` : ""}
+      ${s.notes ? `<div class="note">${esc(s.notes)}${phoneButtons(s.notes)}</div>` : ""}
       ${status}
       <div class="btns">
-        ${r ? "" : `<a class="btn" href="${gmaps(s)}" target="_blank" rel="noopener">Navigate</a><a class="btn" href="${amaps(s)}" target="_blank" rel="noopener">Apple Maps</a>`}
+        ${r ? "" : `<a class="btn" href="${gmaps(s)}" target="_blank" rel="noopener">Google Maps</a>${ios ? `<a class="btn" href="${amaps(s)}" target="_blank" rel="noopener">Apple Maps</a>` : ""}`}
         <button class="btn primary" data-seq="${s.seq}">Record delivery</button>
       </div></div>${isNext ? ahead : ""}`;
   }).join("");
@@ -450,6 +476,7 @@ $("#main").addEventListener("click", async (e) => {
   if (!t || (t.form && t.type === "submit")) return; // the "who" form handles its own submit
   if (t.dataset.seq) openSheet(route.stops.find((s) => s.seq === Number(t.dataset.seq)));
   else if (t.dataset.act === "pdf") makePdf(route, pods, t, sheetUrl ? { url: sheetUrl, key } : null);
+  else if (t.dataset.copy) copyText(t.dataset.copy, t);
   else if (t.dataset.act === "copylink") navigator.clipboard?.writeText(location.href).then(() => (t.textContent = "Copied"), () => prompt("Copy this link:", location.href));
   else if (t.dataset.act === "who") { askWho = true; renderRoute(); $("#whoName")?.select(); }
   else if (t.dataset.act === "whocancel") { askWho = false; renderRoute(); }
@@ -464,6 +491,8 @@ function openSheet(stop) {
   draft = existing ? { ...existing, photos: [...(existing.photos || [])] } : { key, seq: stop.seq, status: "delivered", reason: "Nobody home", recipient: "", note: "", photos: [], at: null, loc: null };
   $("#sheetTitle").textContent = `Stop ${stop.seq} · ${stop.name || stop.address}${stop.order_no ? ` · Order ${stop.order_no}` : ""}`;
   $("#sheetAddr").textContent = stop.name ? stop.address : "";
+  $("#sheetNote").hidden = !stop.notes;
+  $("#sheetNote").innerHTML = stop.notes ? `${esc(stop.notes)}${phoneButtons(stop.notes)}` : "";
   $("#reason").value = draft.reason || "Nobody home";
   $("#recipient").value = draft.recipient || "";
   $("#podNote").value = draft.note || "";
@@ -519,7 +548,11 @@ function captureLocation() {
 }
 
 $("#sheetCancel").addEventListener("click", closeSheet);
-$("#sheetBg").addEventListener("click", (e) => { if (e.target.id === "sheetBg") closeSheet(); });
+$("#sheetBg").addEventListener("click", (e) => {
+  if (e.target.id === "sheetBg") closeSheet();
+  const c = e.target.closest("[data-copy]");
+  if (c) copyText(c.dataset.copy, c);
+});
 $("#sheetSave").addEventListener("click", async () => {
   const rec = { ...draft, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim() };
   rec.by = cleanName($("#podBy").value);
@@ -827,7 +860,8 @@ async function showHome() {
     const open = mine ? `#r=${mine.payload}` : office.link;
     const status = !mine ? `<b class="new">New</b> · ${stops} stops` : `${done} of ${mine.stops} stops recorded`;
     return `<div class="trip${!mine ? " fresh" : ""}"><h3>${esc(name)}${plan ? ` · ${esc(plan)}` : ""}</h3>
-      <div class="hint">${esc(dayName(date) || new Date(t?.saved || Date.now()).toLocaleDateString())}${mine?.who && !(hub && same(mine.who, hub.me)) ? ` · ${esc(mine.who)}` : ""} · ${status}</div>
+      <div class="hint">${esc(dayName(date) || new Date(t?.saved || Date.now()).toLocaleDateString())}${office?.sent ? ` · sent ${esc(new Date(office.sent).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" }))}` : ""}${mine?.who && !(hub && same(mine.who, hub.me)) ? ` · ${esc(mine.who)}` : ""} · ${status}</div>
+      ${mine?.places?.length ? `<div class="hint">${esc(mine.places.join(", "))}${mine.stops > mine.places.length ? "…" : ""}</div>` : ""}
       <div class="btns"><a class="btn primary" href="${esc(open)}">Open</a>${mine ? `<button class="btn" data-pdf="${esc(mine.key)}">Make PDF</button><button class="btn" data-del="${esc(mine.key)}">Delete</button>` : ""}</div></div>`;
   };
   let html = "";
