@@ -109,6 +109,9 @@
   /* home */
   .trip { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 10px; }
   .trip h3 { margin: 0 0 2px; font-size: 17px; font-weight: 800; }
+  .trip.fresh { border: 2px solid var(--cyan); }
+  .trip .new { color: var(--green); }
+  .home-h { margin: 6px 0 8px; font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .sync { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; padding: 9px 12px; border-radius: 6px; font-size: 14px; font-weight: 600; }
 .sync.ok { background: var(--green-soft); color: var(--green); }
 .sync.wait { background: var(--yellow-soft); color: var(--yellow-ink); border: 1px solid var(--yellow-edge); }
@@ -784,23 +787,73 @@ async function makePdf(rt, podMap, button, office) {
 }
 
 // ------------------------------------------------------------------ trips on this phone
+// A driver's own app link (#u=<office>&me=<name>) makes this page their hub: it lists
+// the trips assigned to them in the office sheet's Trips tab, as well as the ones
+// already on this phone. Remembered, so the Home Screen icon opens it.
+const OFFICE_OK = (u) => /^https:\/\/script\.google(usercontent)?\.com\//.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(u);
+function hubInfo() { try { const h = JSON.parse(localStorage.getItem("sr-hub") || "null"); return h && h.me && OFFICE_OK(h.u) ? h : null; } catch { return null; } }
+function localDay(d = new Date()) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function dayName(iso) {
+  if (!iso) return "";
+  const today = localDay(), tmr = localDay(new Date(Date.now() + 86400000)), yest = localDay(new Date(Date.now() - 86400000));
+  if (iso === today) return "Today";
+  if (iso === tmr) return "Tomorrow";
+  if (iso === yest) return "Yesterday";
+  const d = new Date(`${iso}T12:00:00`);
+  return isNaN(d) ? iso : d.toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" });
+}
+let officeTrips = null, officeError = ""; // this visit's answer from the office
+
 async function showHome() {
-  $("#title").textContent = "Your trips";
+  const hub = hubInfo();
+  $("#title").textContent = document.title = hub ? `${hub.me}'s trips` : "Your trips";
   delete $("#title").dataset.n;
-  $("#sub").textContent = "Saved on this phone";
+  $("#sub").textContent = hub ? "Sent to you by the office · kept on this phone" : "Saved on this phone";
   $("#progress").hidden = true;
-  const trips = (await allRoutes()).sort((a, b) => b.saved - a.saved);
-  const counts = await Promise.all(trips.map((t) => getPods(t.key).then((p) => p.length)));
-  $("#main").innerHTML = trips.length
-    ? trips.map((t, i) => `<div class="trip"><h3>${esc(t.name)}${t.title ? ` · ${esc(t.title)}` : ""}</h3>
-        <div class="hint">${esc(t.date || new Date(t.saved).toLocaleDateString())}${t.who ? ` · ${esc(t.who)}` : ""} · ${counts[i]} of ${t.stops} stops recorded</div>
-        <div class="btns"><a class="btn primary" href="#r=${t.payload}">Open</a><button class="btn" data-pdf="${esc(t.key)}">Make PDF</button><button class="btn" data-del="${esc(t.key)}">Delete</button></div></div>`).join("")
-      + `<p class="hint">Trips, deliveries and photos are kept on this phone${trips.some((t) => t.sheet) ? " (and, where office backup is on, in the office sheet)" : " only"}. Deleting a trip removes it and its photos from this phone.</p>`
-    : `<p class="hint">No trips yet. Open the route link your planner sent you.</p>`;
+  const local = (await allRoutes()).sort((a, b) => b.saved - a.saved);
+  const counts = new Map(await Promise.all(local.map((t) => getPods(t.key).then((p) => [t.key, p.length]))));
+  const card = (t, { office } = {}) => {
+    const mine = office ? local.find((x) => x.key === office.trip_key) : t;
+    const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+    let name = office ? office.trip : t.name;
+    if (hub && same(name, hub.me)) name = "Your route"; // planned driver by driver: the trip is named after them
+    const plan = office ? office.plan : t.title, date = office ? office.date : t.date;
+    const stops = office ? office.stops : t.stops;
+    const done = mine ? counts.get(mine.key) || 0 : 0;
+    const open = mine ? `#r=${mine.payload}` : office.link;
+    const status = !mine ? `<b class="new">New</b> · ${stops} stops` : `${done} of ${mine.stops} stops recorded`;
+    return `<div class="trip${!mine ? " fresh" : ""}"><h3>${esc(name)}${plan ? ` · ${esc(plan)}` : ""}</h3>
+      <div class="hint">${esc(dayName(date) || new Date(t?.saved || Date.now()).toLocaleDateString())}${mine?.who && !(hub && same(mine.who, hub.me)) ? ` · ${esc(mine.who)}` : ""} · ${status}</div>
+      <div class="btns"><a class="btn primary" href="${esc(open)}">Open</a>${mine ? `<button class="btn" data-pdf="${esc(mine.key)}">Make PDF</button><button class="btn" data-del="${esc(mine.key)}">Delete</button>` : ""}</div></div>`;
+  };
+  let html = "";
+  if (hub) {
+    const keys = new Set((officeTrips || []).map((o) => o.trip_key));
+    html += officeTrips === null ? `<p class="hint">Checking the office for your trips…</p>`
+      : officeTrips.length ? `<h2 class="home-h">Sent to you</h2>${officeTrips.map((o) => card(null, { office: o })).join("")}`
+      : `<p class="hint">No trips assigned to you right now. They appear here once the office sends them.</p>`;
+    if (officeError) html += `<div class="warnbox">Couldn't check the office for new trips${navigator.onLine ? "" : " (no signal)"}. <button class="btn" data-act="hub-refresh">Try again</button></div>`;
+    const rest = local.filter((t) => !keys.has(t.key));
+    if (rest.length) html += `<h2 class="home-h">Earlier, on this phone</h2>${rest.map((t) => card(t)).join("")}`;
+  } else {
+    html += local.length ? local.map((t) => card(t)).join("") : `<p class="hint">No trips yet. Open the route link your planner sent you.</p>`;
+  }
+  if (local.length) html += `<p class="hint">Trips, deliveries and photos are kept on this phone${local.some((t) => t.sheet) ? " (and, where office backup is on, in the office sheet)" : " only"}. Deleting a trip removes it and its photos from this phone.</p>`;
+  $("#main").innerHTML = html;
+  if (hub && officeTrips === null) loadOfficeTrips(hub);
+}
+async function loadOfficeTrips(hub) {
+  try {
+    const out = await fetch(`${hub.u}${hub.u.includes("?") ? "&" : "?"}driver=${encodeURIComponent(hub.me)}`).then((r) => r.json());
+    if (!out?.ok || !Array.isArray(out.trips)) throw new Error(out?.error || "bad answer");
+    officeTrips = out.trips.filter((t) => /^https?:\/\//.test(t.link || "")); officeError = "";
+  } catch (err) { officeTrips = officeTrips || []; officeError = String(err.message || err); }
+  if (!route) showHome();
 }
 $("#main").addEventListener("click", async (e) => {
   const t = e.target.closest("button");
   if (!t || route) return;
+  if (t.dataset.act === "hub-refresh") { officeTrips = null; officeError = ""; showHome(); return; }
   if (t.dataset.pdf) {
     const trip = await getRoute(t.dataset.pdf);
     const rt = toRoute(await decodePayload(trip.payload));
@@ -831,6 +884,15 @@ addEventListener("hashchange", () => location.reload());
     const a = location.hash.match(/[#&]a=([^&]+)/);
     let assignedName = "";
     try { assignedName = a ? decodeURIComponent(a[1]) : ""; } catch {}
+    // A driver's own app link: remember it (and their name), then show their trips.
+    const me = location.hash.match(/[#&]me=([^&]+)/);
+    if (me && !m && OFFICE_OK(sheet)) {
+      let name = "";
+      try { name = cleanName(decodeURIComponent(me[1])); } catch {}
+      if (name) {
+        try { localStorage.setItem("sr-hub", JSON.stringify({ u: sheet, me: name })); if (!myName()) localStorage.setItem("sr-me", name); } catch {}
+      }
+    }
     if (m) await showRoute(m[1], /^https:\/\/script\.google(usercontent)?\.com\//.test(sheet) || /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(sheet) ? sheet : "", assignedName);
     else await showHome();
     syncNow(); // anything left from earlier, e.g. sent with no signal
