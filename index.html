@@ -117,6 +117,9 @@
 .sync { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; padding: 9px 12px; border-radius: 6px; font-size: 14px; font-weight: 600; }
 .sync.ok { background: var(--green-soft); color: var(--green); }
 .sync.wait { background: var(--yellow-soft); color: var(--yellow-ink); border: 1px solid var(--yellow-edge); }
+.sync.bad { flex-direction: column; align-items: stretch; background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); }
+.sync-err { font-weight: 500; line-height: 1.45; }
+.sync-err .btn { margin: 6px 0 2px; }
 .warnbox, .donebox { margin: 0 0 12px; padding: 12px; border-radius: 8px; font-size: 15px; }
 .warnbox { background: #fdf3c4; color: var(--ink); border: 2px solid #f4c20d; }
 .donebox { background: var(--green-soft); color: var(--green); border: 1.5px solid var(--green); }
@@ -211,6 +214,19 @@ function db() {
     req.onerror = () => reject(req.error);
   });
   return dbp;
+}
+// Saving a record (or removing it) and queueing it for the office happen together:
+// either both are stored or neither is.
+async function saveWithOutbox(rec, item, remove) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const t = d.transaction(item ? ["pod", "outbox"] : ["pod"], "readwrite");
+    if (remove) t.objectStore("pod").delete([rec.key, rec.seq]); else t.objectStore("pod").put(rec);
+    if (item) t.objectStore("outbox").put(item);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error("Storage failed (phone storage may be full)."));
+  });
 }
 async function store(name, mode, fn) {
   const d = await db();
@@ -322,7 +338,7 @@ function placesOf(r) {
 }
 
 // ------------------------------------------------------------------ route view
-let route, key, pods = new Map(), map, layer, sheetUrl = "";
+let route, key, pods = new Map(), map, layer, sheetUrl = "", token = ""; // token: this trip's office pass (from the link)
 // Who's doing this trip: asked on first open (pre-filled with the planner's
 // assignment, or this phone's usual driver), changeable at any time. Each
 // delivery also keeps who recorded it, so a handed-over trip stays accurate.
@@ -330,19 +346,26 @@ let who = "", assigned = "", askWho = false;
 const myName = () => { try { return localStorage.getItem("sr-me") || ""; } catch { return ""; } };
 const cleanName = (v) => String(v || "").replace(/\s+/g, " ").trim().slice(0, 60);
 
-async function showRoute(payloadText, linkSheet, linkAssigned) {
+async function showRoute(payloadText, linkSheet, linkAssigned, linkToken) {
   const p = await decodePayload(payloadText);
   route = toRoute(p);
   key = tripKey(route);
   const existing = await getRoute(key);
   sheetUrl = linkSheet || existing?.sheet || "";
+  token = linkToken || existing?.token || "";
   assigned = cleanName(linkAssigned) || existing?.assigned || "";
   who = existing?.who || "";
   const hub = hubInfo(); // opened from their own app link, and the trip is theirs: no need to ask
   if (!who && hub && (!assigned || cleanName(assigned).toLowerCase() === hub.me.toLowerCase())) who = hub.me;
   askWho = !who;
-  await putRoute({ ...existing, key, payload: payloadText, sheet: sheetUrl, assigned, who, name: route.name, title: route.title, date: route.date, stops: route.stops.length, places: placesOf(route), saved: existing?.saved || Date.now() });
+  await putRoute({ ...existing, key, payload: payloadText, sheet: sheetUrl, token, assigned, who, name: route.name, title: route.title, date: route.date, stops: route.stops.length, places: placesOf(route), saved: existing?.saved || Date.now() });
   pods = new Map((await getPods(key)).map((r) => [r.seq, r]));
+  // A record saved but never confirmed by the office, with nothing queued (e.g. the page
+  // was closed at the wrong moment): queue it again.
+  if (sheetUrl) {
+    const queued = new Set((await allOutbox()).filter((x) => x.key === key).map((x) => x.seq));
+    for (const r of pods.values()) if (r.rev && r.confirmed !== r.rev && !queued.has(r.seq)) await putOutbox(outboxItem(r.seq, r.rev)).catch(() => {});
+  }
   // A newer link for the same trip can carry corrected order no./ref: re-send the
   // stops already recorded, so the office sheet (and its PDFs) show the new ones.
   if (existing?.payload && existing.payload !== payloadText) {
@@ -475,7 +498,7 @@ $("#main").addEventListener("click", async (e) => {
   const t = e.target.closest("button");
   if (!t || (t.form && t.type === "submit")) return; // the "who" form handles its own submit
   if (t.dataset.seq) openSheet(route.stops.find((s) => s.seq === Number(t.dataset.seq)));
-  else if (t.dataset.act === "pdf") makePdf(route, pods, t, sheetUrl ? { url: sheetUrl, key } : null);
+  else if (t.dataset.act === "pdf") makePdf(route, pods, t, sheetUrl ? { url: sheetUrl, key, t: token } : null);
   else if (t.dataset.copy) copyText(t.dataset.copy, t);
   else if (t.dataset.act === "copylink") navigator.clipboard?.writeText(location.href).then(() => (t.textContent = "Copied"), () => prompt("Copy this link:", location.href));
   else if (t.dataset.act === "who") { askWho = true; renderRoute(); $("#whoName")?.select(); }
@@ -559,19 +582,26 @@ $("#sheetSave").addEventListener("click", async () => {
   if (!rec.by) { $("#podBy").focus(); $("#podBy").placeholder = "Your name is needed"; return; }
   if (!who) { await setWho(rec.by); }
   if (rec.restored && rec.photos.length) { delete rec.restored; delete rec.officePhotos; } // new photos replace the office's
-  rec.at ||= new Date().toISOString();
-  try { await putPod(rec); } catch (err) { alert(`Couldn't save: ${err.message}`); return; }
+  // at: when this outcome was recorded (a changed outcome gets a new time); first_at: the first visit.
+  const before = pods.get(rec.seq);
+  const now = new Date().toISOString();
+  rec.first_at ||= rec.at || now;
+  if (!rec.at || (before && before.status !== rec.status)) rec.at = now;
+  rec.rev = newRev();
+  try { await saveWithOutbox(rec, sheetUrl ? outboxItem(rec.seq, rec.rev) : null); }
+  catch (err) { alert(`Couldn't save on this phone: ${err.message}`); return; }
   pods.set(rec.seq, rec);
-  queueUpdate(rec.seq);
+  syncNow();
   closeSheet(); renderRoute();
   const next = route.stops.find((s) => !pods.has(s.seq));
   if (next) document.getElementById(`s${next.seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 });
 $("#sheetClear").addEventListener("click", async () => {
   if (!confirm("Remove this delivery record and its photos?")) return;
-  await deletePod(key, draft.seq);
+  try { await saveWithOutbox({ key, seq: draft.seq }, sheetUrl ? outboxItem(draft.seq, newRev()) : null, true); }
+  catch (err) { alert(`Couldn't remove it: ${err.message}`); return; }
   pods.delete(draft.seq);
-  queueUpdate(draft.seq);
+  syncNow();
   closeSheet(); renderRoute();
 });
 
@@ -581,11 +611,19 @@ $("#sheetClear").addEventListener("click", async () => {
 // office confirms. The office keeps one row per stop, so repeats are harmless.
 let syncRun = null, syncAgain = false, lastSyncError = "";
 
-async function queueUpdate(seq) {
-  if (!sheetUrl) return;
+const newRev = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+function outboxItem(seq, rev) {
   const s = route.stops.find((x) => x.seq === seq);
   const meta = { plan: route.title || "", trip: route.name, name: s?.name || "", address: s?.address || "", order_no: s?.order_no || "", order_ref: s?.order_ref || "" };
-  try { await putOutbox({ id: `${key}:${seq}`, url: sheetUrl, key, seq, meta, queued: Date.now() }); } catch {}
+  return { id: `${key}:${seq}`, url: sheetUrl, t: token, key, seq, meta, rev, queued: Date.now(), tries: 0 };
+}
+// Re-send a record as it is (e.g. its order no. changed in a newer link).
+async function queueUpdate(seq) {
+  if (!sheetUrl) return;
+  const rec = pods.get(seq);
+  const rev = newRev();
+  if (rec) { rec.rev = rev; await putPod(rec).catch(() => {}); }
+  try { await putOutbox(outboxItem(seq, rev)); } catch {}
   syncNow();
 }
 
@@ -594,28 +632,41 @@ async function blobToBase64(blob) { return (await blobToDataUrl(blob)).split(","
 async function buildRow(item) {
   const rec = await getPod(item.key, item.seq);
   return {
-    id: item.id, trip_key: item.key, seq: item.seq, ...item.meta,
+    id: item.id, trip_key: item.key, seq: item.seq, ...item.meta, rev: item.rev || "", t: item.t || "",
     status: !rec ? "Removed" : rec.status === "delivered" ? "Delivered" : "Not delivered",
     driver: rec?.by || "",
-    reason: rec?.reason || "", recipient: rec?.recipient || "", note: rec?.note || "", at: rec?.at || new Date().toISOString(),
+    reason: rec?.reason || "", recipient: rec?.recipient || "", note: rec?.note || "", at: rec?.at || new Date().toISOString(), first_at: rec?.first_at || rec?.at || "",
     photos: await Promise.all((rec?.photos || []).map(blobToBase64)),
     keep_photos: !!rec?.restored, // restored records have no photos here: leave the office's copies alone
     loc: rec?.loc ? { lat: rec.loc.lat, lng: rec.loc.lng } : null,
   };
 }
 
+// A record counts as backed up only when the office says it has this exact version
+// (rev). If its answer can't be read, the record is sent blind and then looked up.
+class Rejected extends Error {} // the office answered, and said no: retry later, but don't hold up the others
+class Unconfirmed extends Error {}
 async function post(url, row) {
   const body = JSON.stringify(row);
+  let out = null, unreadable = false;
   try {
     const res = await fetch(url, { method: "POST", body, headers: { "Content-Type": "text/plain;charset=utf-8" } });
-    const out = await res.json().catch(() => null);
-    if (!res.ok || !out?.ok) throw new Error(out?.error || `The office answered ${res.status}`);
+    out = await res.json().catch(() => null);
+    if (!out) unreadable = true;
+    else if (!out.ok) throw new Rejected(out.error || `The office answered ${res.status}`);
   } catch (err) {
     if (!(err instanceof TypeError) || !navigator.onLine) throw err;
-    // Couldn't read the answer (some setups block that): send it anyway. The office
-    // ignores repeats, and a real network failure still throws here.
+    unreadable = true;
     await fetch(url, { method: "POST", body, mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" } });
   }
+  if (!unreadable && out.rev === row.rev) return;
+  if (!unreadable && out.rev === undefined) throw new Rejected("the office script is out of date (needs version 13); tell the office");
+  // Look it up: the office lists this stop with the version just sent, or it didn't arrive.
+  const sep = url.includes("?") ? "&" : "?";
+  const got = await fetch(`${url}${sep}trip=${encodeURIComponent(row.trip_key)}&t=${encodeURIComponent(row.t)}&all=1`).then((r) => r.json()).catch(() => null);
+  if (got && !got.ok && got.denied) throw new Rejected(got.error);
+  if (got?.ok && got.rows.some((r) => r.seq === row.seq && r.rev === row.rev)) return;
+  throw new Unconfirmed("sent, but the office hasn't confirmed it yet");
 }
 
 // Returns a promise for the whole run, so a caller (Make PDF) can wait for an
@@ -624,30 +675,45 @@ function syncNow() {
   if (syncRun) { syncAgain = true; return syncRun; }
   syncRun = (async () => {
     try {
-      do { syncAgain = false; await syncOnce(); } while (syncAgain && !lastSyncError); // more was queued while sending
+      do { syncAgain = false; await syncOnce(); syncForce = false; } while (syncAgain && !lastSyncError); // more was queued while sending
     } finally { syncRun = null; showSync(); }
   })();
   return syncRun;
 }
 
+const retryIn = (tries) => Math.min(30 * 60000, 30000 * 2 ** Math.max(0, tries - 1));
 async function syncOnce() {
+  let anyFailed = false;
   for (let item of await allOutbox()) {
+    if (item.next && item.next > Date.now() && !syncForce) { anyFailed = true; continue; }
     if (item.row) { // queued by the previous version of this page
       item = { id: item.id, url: item.url, key: item.id.slice(0, item.id.lastIndexOf(":")), seq: item.row.seq, meta: { plan: item.row.plan, trip: item.row.trip, name: item.row.name, address: item.row.address }, queued: item.queued };
       await putOutbox(item);
     }
+    if (!item.rev) item = { ...item, rev: (await getPod(item.key, item.seq))?.rev || newRev(), t: item.t || (await getRoute(item.key))?.token || "" };
     try {
       await post(item.url, await buildRow(item));
-      lastSyncError = "";
       // Only clear it if no newer update for this stop arrived meanwhile.
       const now = (await allOutbox()).find((x) => x.id === item.id);
       if (now && now.queued === item.queued) await deleteOutbox(item.id);
+      const rec = await getPod(item.key, item.seq);
+      if (rec && rec.rev === item.rev) { rec.confirmed = item.rev; await putPod(rec); if (item.key === key) pods.set(rec.seq, rec); }
     } catch (err) {
-      lastSyncError = !navigator.onLine ? "" : err instanceof TypeError ? "can't reach the office yet, will keep trying" : err.message;
-      break;
+      if (err instanceof Rejected || err instanceof Unconfirmed) {
+        // This record only: keep it, try it again later, carry on with the others.
+        anyFailed = true;
+        const now = (await allOutbox()).find((x) => x.id === item.id);
+        if (now && now.queued === item.queued) await putOutbox({ ...now, rev: item.rev, t: item.t, tries: (now.tries || 0) + 1, next: Date.now() + retryIn((now.tries || 0) + 1), err: err.message });
+        continue;
+      }
+      lastSyncError = !navigator.onLine ? "" : "can't reach the office yet, will keep trying";
+      return;
     }
   }
+  lastSyncError = "";
+  return anyFailed;
 }
+let syncForce = false;
 
 // Opening a trip in a browser that doesn't have its records (another app's
 // browser, cleared data, a new phone): bring back what the office has.
@@ -655,14 +721,14 @@ async function restoreFromOffice() {
   if (!sheetUrl) return 0;
   const forKey = key;
   let data;
-  try { data = await fetch(`${sheetUrl}?trip=${encodeURIComponent(forKey)}`).then((r) => r.json()); } catch { return 0; }
+  try { data = await fetch(`${sheetUrl}${sheetUrl.includes("?") ? "&" : "?"}trip=${encodeURIComponent(forKey)}&t=${encodeURIComponent(token)}`).then((r) => r.json()); } catch { return 0; }
   if (forKey !== key || !data?.ok || !Array.isArray(data.rows)) return 0;
   const pending = new Set((await allOutbox()).filter((x) => x.key === forKey).map((x) => x.seq));
   let n = 0;
   for (const r of data.rows) {
     if (pods.has(r.seq) || pending.has(r.seq) || !route.stops.some((s) => s.seq === r.seq)) continue;
     const rec = { key: forKey, seq: r.seq, status: r.status === "delivered" ? "delivered" : "failed", reason: r.reason || "", recipient: r.recipient || "", note: r.note || "", by: r.driver || "",
-      at: r.at || new Date().toISOString(), photos: [], loc: null, restored: true, officePhotos: parseInt(r.photos, 10) || 0 };
+      at: r.at || new Date().toISOString(), photos: [], loc: null, restored: true, officePhotos: parseInt(r.photos, 10) || 0, rev: r.rev || "", confirmed: r.rev || "" };
     await putPod(rec);
     pods.set(r.seq, rec);
     n++;
@@ -673,11 +739,16 @@ async function restoreFromOffice() {
 async function showSync() {
   const el = document.getElementById("sync");
   if (!el) return;
-  const waiting = (await allOutbox().catch(() => [])).filter((x) => x.id.startsWith(`${key}:`)).length;
-  if (!waiting) { el.className = "sync ok"; el.innerHTML = pods.size ? `${icon("check")} Everything is backed up to the office` : "Each delivery is backed up to the office as you go"; return; }
-  el.className = "sync wait";
-  el.textContent = `${waiting} record${waiting > 1 ? "s" : ""} waiting to back up${!navigator.onLine ? " (no signal: saved on this phone, will send later)" : lastSyncError ? ` (${lastSyncError})` : "…"}`;
+  const mine = (await allOutbox().catch(() => [])).filter((x) => x.id.startsWith(`${key}:`));
+  const unconfirmed = [...pods.values()].filter((r) => r.rev && r.confirmed !== r.rev).length;
+  if (!mine.length && !unconfirmed) { el.className = "sync ok"; el.innerHTML = pods.size ? `${icon("check")} Everything is backed up to the office` : "Each delivery is backed up to the office as you go"; return; }
+  const stuck = mine.filter((x) => x.err);
+  const waiting = Math.max(mine.length, unconfirmed);
+  el.className = `sync ${stuck.length ? "bad" : "wait"}`;
+  el.innerHTML = `${waiting} record${waiting > 1 ? "s" : ""} not backed up yet${!navigator.onLine ? " (no signal: saved on this phone, will send later)" : lastSyncError ? ` (${esc(lastSyncError)})` : stuck.length ? "" : "…"}`
+    + (stuck.length ? `<div class="sync-err">${stuck.map((x) => `Stop ${x.seq}: ${esc(x.err)}`).join("<br>")}<br>Kept on this phone. <button type="button" class="btn" data-act="sync-retry">Try again now</button> If it keeps failing, tell the office.</div>` : "");
 }
+document.addEventListener("click", (e) => { if (e.target.closest("[data-act=sync-retry]")) { syncForce = true; syncNow(); } });
 
 addEventListener("online", () => syncNow());
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
@@ -762,7 +833,7 @@ async function officePdf(office, button) {
   if (button) button.textContent = "Making PDF in the office (up to a minute)…";
   let data;
   try {
-    data = await fetch(`${office.url}?pdf=${encodeURIComponent(office.key)}`).then((r) => r.json());
+    data = await fetch(`${office.url}${office.url.includes("?") ? "&" : "?"}pdf=${encodeURIComponent(office.key)}&t=${encodeURIComponent(office.t || "")}`).then((r) => r.json());
   } catch {
     throw new Error(navigator.onLine ? "Couldn't reach the office." : "No signal.");
   }
@@ -882,7 +953,7 @@ async function showHome() {
 }
 async function loadOfficeTrips(hub) {
   try {
-    const out = await fetch(`${hub.u}${hub.u.includes("?") ? "&" : "?"}driver=${encodeURIComponent(hub.me)}`).then((r) => r.json());
+    const out = await fetch(`${hub.u}${hub.u.includes("?") ? "&" : "?"}driver=${encodeURIComponent(hub.me)}&k=${encodeURIComponent(hub.k || "")}`).then((r) => r.json());
     if (!out?.ok || !Array.isArray(out.trips)) throw new Error(out?.error || "bad answer");
     officeTrips = out.trips.filter((t) => /^https?:\/\//.test(t.link || "")); officeError = "";
   } catch (err) { officeTrips = officeTrips || []; officeError = String(err.message || err); }
@@ -896,7 +967,7 @@ $("#main").addEventListener("click", async (e) => {
     const trip = await getRoute(t.dataset.pdf);
     const rt = toRoute(await decodePayload(trip.payload));
     const pm = new Map((await getPods(trip.key)).map((r) => [r.seq, r]));
-    await makePdf(rt, pm, t, trip.sheet ? { url: trip.sheet, key: trip.key } : null);
+    await makePdf(rt, pm, t, trip.sheet ? { url: trip.sheet, key: trip.key, t: trip.token || "" } : null);
   } else if (t.dataset.del) {
     const unsentFor = async () => (await allOutbox().catch(() => [])).filter((x) => x.key === t.dataset.del).length;
     if (await unsentFor()) { t.textContent = "Backing up…"; await syncNow(); }
@@ -965,10 +1036,12 @@ function showInAppWarning() {
       let name = "";
       try { name = cleanName(decodeURIComponent(me[1])); } catch {}
       if (name) {
-        try { localStorage.setItem("sr-hub", JSON.stringify({ u: sheet, me: name })); if (!myName()) localStorage.setItem("sr-me", name); } catch {}
+        const k = location.hash.match(/[#&]k=([\w-]+)/);
+        try { localStorage.setItem("sr-hub", JSON.stringify({ u: sheet, me: name, k: k ? k[1] : "" })); if (!myName()) localStorage.setItem("sr-me", name); } catch {}
       }
     }
-    if (m) await showRoute(m[1], /^https:\/\/script\.google(usercontent)?\.com\//.test(sheet) || /^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(sheet) ? sheet : "", assignedName);
+    const tk = location.hash.match(/[#&]t=([\w-]+)/);
+    if (m) await showRoute(m[1], OFFICE_OK(sheet) ? sheet : "", assignedName, tk ? tk[1] : "");
     else await showHome();
     syncNow(); // anything left from earlier, e.g. sent with no signal
   } catch (err) {
