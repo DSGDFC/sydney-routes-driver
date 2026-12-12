@@ -364,7 +364,7 @@ async function showRoute(payloadText, linkSheet, linkAssigned, linkToken) {
   // was closed at the wrong moment): queue it again.
   if (sheetUrl) {
     const queued = new Set((await allOutbox()).filter((x) => x.key === key).map((x) => x.seq));
-    for (const r of pods.values()) if (r.rev && r.confirmed !== r.rev && !queued.has(r.seq)) await putOutbox(outboxItem(r.seq, r.rev)).catch(() => {});
+    for (const r of pods.values()) if (r.rev && r.confirmed !== r.rev && !r.superseded && !queued.has(r.seq)) await putOutbox(outboxItem(r.seq, r.rev)).catch(() => {});
   }
   // A newer link for the same trip can carry corrected order no./ref: re-send the
   // stops already recorded, so the office sheet (and its PDFs) show the new ones.
@@ -588,6 +588,7 @@ $("#sheetSave").addEventListener("click", async () => {
   rec.first_at ||= rec.at || now;
   if (!rec.at || (before && before.status !== rec.status)) rec.at = now;
   rec.rev = newRev();
+  delete rec.superseded; // the driver's own new edit: the newest version again
   try { await saveWithOutbox(rec, sheetUrl ? outboxItem(rec.seq, rec.rev) : null); }
   catch (err) { alert(`Couldn't save on this phone: ${err.message}`); return; }
   pods.set(rec.seq, rec);
@@ -621,6 +622,7 @@ function outboxItem(seq, rev) {
 async function queueUpdate(seq) {
   if (!sheetUrl) return;
   const rec = pods.get(seq);
+  if (rec?.superseded) return; // the office has a newer version: don't overwrite it with this one
   const rev = newRev();
   if (rec) { rec.rev = rev; await putPod(rec).catch(() => {}); }
   try { await putOutbox(outboxItem(seq, rev)); } catch {}
@@ -646,6 +648,10 @@ async function buildRow(item) {
 // (rev). If its answer can't be read, the record is sent blind and then looked up.
 class Rejected extends Error {} // the office answered, and said no: retry later, but don't hold up the others
 class Unconfirmed extends Error {}
+// The office already has a newer version of this stop (another phone or browser, or a later
+// edit): this one wasn't saved there, and won't be by retrying.
+class Superseded extends Error { constructor(rev) { super("the office has a newer version of this delivery"); this.rev = rev; } }
+const revTime = (rev) => parseInt(String(rev || "").slice(0, 8), 36) || 0;
 async function post(url, row) {
   const body = JSON.stringify(row);
   let out = null, unreadable = false;
@@ -659,13 +665,16 @@ async function post(url, row) {
     unreadable = true;
     await fetch(url, { method: "POST", body, mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" } });
   }
+  if (!unreadable && out.superseded) throw new Superseded(out.rev);
   if (!unreadable && out.rev === row.rev) return;
   if (!unreadable && out.rev === undefined) throw new Rejected("the office script is out of date (needs version 13); tell the office");
   // Look it up: the office lists this stop with the version just sent, or it didn't arrive.
   const sep = url.includes("?") ? "&" : "?";
   const got = await fetch(`${url}${sep}trip=${encodeURIComponent(row.trip_key)}&t=${encodeURIComponent(row.t)}&all=1`).then((r) => r.json()).catch(() => null);
   if (got && !got.ok && got.denied) throw new Rejected(got.error);
-  if (got?.ok && got.rows.some((r) => r.seq === row.seq && r.rev === row.rev)) return;
+  const there = got?.ok && got.rows.find((r) => r.seq === row.seq);
+  if (there && there.rev === row.rev) return;
+  if (there?.rev && revTime(there.rev) > revTime(row.rev)) throw new Superseded(there.rev);
   throw new Unconfirmed("sent, but the office hasn't confirmed it yet");
 }
 
@@ -699,6 +708,15 @@ async function syncOnce() {
       const rec = await getPod(item.key, item.seq);
       if (rec && rec.rev === item.rev) { rec.confirmed = item.rev; await putPod(rec); if (item.key === key) pods.set(rec.seq, rec); }
     } catch (err) {
+      if (err instanceof Superseded) {
+        // Not saved, and retrying won't change that: stop sending it, keep it (and its
+        // photos) on this phone, and say so until the driver or the office sorts it out.
+        const now = (await allOutbox()).find((x) => x.id === item.id);
+        if (now && now.queued === item.queued) await deleteOutbox(item.id);
+        const rec = await getPod(item.key, item.seq);
+        if (rec && rec.rev === item.rev) { rec.superseded = err.rev; await putPod(rec); if (item.key === key) pods.set(rec.seq, rec); }
+        continue;
+      }
       if (err instanceof Rejected || err instanceof Unconfirmed) {
         // This record only: keep it, try it again later, carry on with the others.
         anyFailed = true;
@@ -740,7 +758,13 @@ async function showSync() {
   const el = document.getElementById("sync");
   if (!el) return;
   const mine = (await allOutbox().catch(() => [])).filter((x) => x.id.startsWith(`${key}:`));
-  const unconfirmed = [...pods.values()].filter((r) => r.rev && r.confirmed !== r.rev).length;
+  const unconfirmed = [...pods.values()].filter((r) => r.rev && r.confirmed !== r.rev && !r.superseded).length;
+  const overtaken = [...pods.values()].filter((r) => r.superseded && r.confirmed !== r.rev);
+  if (overtaken.length) {
+    el.className = "sync bad";
+    el.innerHTML = `<div class="sync-err">${overtaken.map((r) => `Stop ${r.seq}: the office has a newer version of this delivery (changed on another phone or browser), so this phone's version wasn't saved there.`).join("<br>")}<br>This phone's version and photos are kept here. Tell the office which one is right; saving the delivery again here makes this phone's version the newest.</div>`;
+    return;
+  }
   if (!mine.length && !unconfirmed) { el.className = "sync ok"; el.innerHTML = pods.size ? `${icon("check")} Everything is backed up to the office` : "Each delivery is backed up to the office as you go"; return; }
   const stuck = mine.filter((x) => x.err);
   const waiting = Math.max(mine.length, unconfirmed);
