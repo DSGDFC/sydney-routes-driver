@@ -139,6 +139,7 @@
 .pdfready .btns { margin-top: 10px; }
 .pdfready .btns [data-r=close] { flex: 0 0 50px; }
 .whobox { margin: 0 0 12px; padding: 14px 16px; border-radius: var(--radius-card); background: var(--blue-soft); border: 1px solid var(--green-tint); display: grid; gap: 8px; }
+.whobox, .whorow { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .whobox label { font-size: 15px; }
 .whobox .hint { display: block; font-size: 14px; }
 .whorow { display: flex; gap: 8px; }
@@ -148,6 +149,10 @@
 button.link { background: none; border: 0; color: var(--blue); font: inherit; font-weight: 600; padding: 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 12px 18px; border-radius: var(--radius-pill); font-size: 15px; font-weight: 500; box-shadow: 0 4px 16px -2px rgba(0, 38, 62, .25); z-index: 3000; max-width: 90vw; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+@media (max-width: 440px) {
+  .whorow { flex-direction: column; }
+  .whorow input, .whorow .btn { width: 100%; box-sizing: border-box; }
+}
 </style>
 </head>
 <body>
@@ -435,7 +440,7 @@ function renderRoute() {
     ahead = `<a class="btn wide ahead" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&waypoints=${encodeURIComponent(wps)}&travelmode=driving" target="_blank" rel="noopener">Next ${bulk.length} stops in Google Maps</a>`;
   }
   // Once every stop is recorded the green box above the list has the (only) Make PDF button
-  const toolbar = `<div class="toolbar">${remaining.length || !route.stops.length ? `<button class="btn" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
+  const toolbar = `<div class="toolbar">${remaining.length || !route.stops.length ? `<button class="link" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
   const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|MicroMessenger|LinkedInApp|GSA\/|TikTok|musical_ly/i.test(navigator.userAgent))
     html += `<div class="warnbox"><b>Open this in ${browser}.</b> You're in another app's built-in browser, which keeps its own copy of your deliveries and can lose it. <button class="btn" data-act="copylink">Copy link</button> then paste it into ${browser}.</div>`;
@@ -446,7 +451,13 @@ function renderRoute() {
       <button class="btn primary" type="submit">${guess ? "That's me" : "Start"}</button>${who ? `<button class="btn" type="button" data-act="whocancel">Cancel</button>` : ""}</div></form>`;
   } else html += `<div class="wholine">Driver: <b>${esc(who)}</b> <button class="link" data-act="who">Change</button></div>`;
   if (sheetUrl) html += `<div class="sync" id="sync"></div>`;
-  if (!remaining.length && route.stops.length) html += `<div class="donebox"><b>All ${route.stops.length} stops recorded.</b> ${sheetUrl ? "They're backed up to the office; make" : "Make"} the PDF now to keep a copy. <button class="btn primary" data-act="pdf">Make PDF</button></div>`;
+  if (route.stops.length) {
+    const delivered = [...pods.values()].filter(r => r.status === "delivered").length;
+    const counts = `${delivered} delivered · ${pods.size - delivered} unsuccessful · ${remaining.length} unrecorded`;
+    html += remaining.length ? `<p class="hint">${counts}</p>`
+      : `<div class="donebox"><b>All ${route.stops.length} stops recorded on this phone.</b>
+         <p>${counts}</p><button class="btn primary" data-act="pdf">Make PDF</button></div>`;
+  }
   html += route.stops.map((s) => {
     const r = pods.get(s.seq);
     let status = "";
@@ -476,7 +487,7 @@ function renderRoute() {
       </div></div>${isNext ? ahead : ""}`;
   }).join("");
   html += `${toolbar}<div class="end">${route.end ? `Then back to ${esc(route.end.label || "start")} · ` : ""}planned finish ${esc(route.finish)}</div>
-    <p class="hint">${sheetUrl ? "Deliveries and photos are saved on this phone and backed up to the office as you go." : "Deliveries and photos are saved on this phone only (no office backup is set up), so make the PDF after the trip: phones can clear saved website data."} Always open trips in the browser you normally use (not inside Messenger, Facebook or Instagram, and not a private tab)${ios ? ", and add this page to your Home Screen (Share → Add to Home Screen) so iPhone keeps its records" : ""}.</p>`;
+    <p class="hint">${sheetUrl ? "Check the backup status above before closing this trip." : "Deliveries and photos are saved on this phone only (no office backup is set up), so make the PDF after the trip: phones can clear saved website data."} Always open trips in the browser you normally use (not inside Messenger, Facebook or Instagram, and not a private tab)${ios ? ", and add this page to your Home Screen (Share → Add to Home Screen) so iPhone keeps its records" : ""}.</p>`;
   $("#main").innerHTML = html;
   drawMap();
   showSync();
@@ -762,7 +773,9 @@ async function restoreFromOffice() {
 async function showSync() {
   const el = document.getElementById("sync");
   if (!el) return;
-  const mine = (await allOutbox().catch(() => [])).filter((x) => x.id.startsWith(`${key}:`));
+  const queue = await allOutbox().catch(() => null);
+  if (!queue) { el.className = "sync bad"; el.textContent = "Could not verify backup. Keep this trip open and retry."; return; }
+  const mine = queue.filter((x) => x.id.startsWith(`${key}:`));
   const unconfirmed = [...pods.values()].filter((r) => r.rev && r.confirmed !== r.rev && !r.superseded).length;
   const overtaken = [...pods.values()].filter((r) => r.superseded && r.confirmed !== r.rev);
   if (overtaken.length) {
@@ -983,12 +996,20 @@ async function showHome() {
   $("#main").innerHTML = html;
   if (hub && officeTrips === null) loadOfficeTrips(hub);
 }
+async function requestTrips(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(url, {signal: controller.signal});
+    return await response.json();
+  } finally { clearTimeout(timer); }
+}
 async function loadOfficeTrips(hub) {
   // The office answers one request at a time: while it's saving a send or a delivery,
   // this can fail. Ask again a couple of times before saying so (a replaced link: at once).
   for (let attempt = 0; ; attempt++) {
     try {
-      const out = await fetch(`${hub.u}${hub.u.includes("?") ? "&" : "?"}driver=${encodeURIComponent(hub.me)}&k=${encodeURIComponent(hub.k || "")}`).then((r) => r.json());
+      const out = await requestTrips(`${hub.u}${hub.u.includes("?") ? "&" : "?"}driver=${encodeURIComponent(hub.me)}&k=${encodeURIComponent(hub.k || "")}`);
       if (out?.denied) { officeTrips = officeTrips || []; officeError = out.error || "This app link has been switched off. Ask the office for a new one."; officeDenied = true; break; }
       if (!out?.ok || !Array.isArray(out.trips)) throw new Error(/lock|timed out|busy/i.test(out?.error || "") ? "busy" : out?.error || "bad answer");
       officeTrips = out.trips.filter((t) => /^https?:\/\//.test(t.link || "")); officeError = ""; officeDenied = false;
