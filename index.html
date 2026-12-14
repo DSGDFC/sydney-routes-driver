@@ -442,8 +442,7 @@ function renderRoute() {
   // Once every stop is recorded the green box above the list has the (only) Make PDF button
   const toolbar = `<div class="toolbar">${remaining.length || !route.stops.length ? `<button class="link" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
   const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-  if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|Snapchat|MicroMessenger|LinkedInApp|GSA\/|TikTok|musical_ly/i.test(navigator.userAgent))
-    html += `<div class="warnbox"><b>Open this in ${browser}.</b> You're in another app's built-in browser, which keeps its own copy of your deliveries and can lose it. <button class="btn" data-act="copylink">Copy link</button> then paste it into ${browser}.</div>`;
+  // In-app browsers (Messenger, Facebook...) get the #inapp banner from showInAppWarning().
   if (askWho) {
     const guess = who || assigned || myName();
     html += `<form class="whobox" id="whoForm"><label for="whoName"><b>Who's doing this trip?</b> <span class="hint">Your name goes on each delivery${assigned ? ` · planned for ${esc(assigned)}` : ""}</span></label>
