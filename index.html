@@ -42,7 +42,7 @@
   .card.done .status { margin-top: 3px; font-size: 14px; }
   .btn.small { flex: 0 0 auto; min-height: 44px; padding: 8px 14px; font-size: 15px; }
   .ahead { margin: -2px 0 12px; }
-  .ic { flex: none; vertical-align: -3px; }
+  .ic { flex: none; vertical-align: -3px; pointer-events: none; }
   .card.done .name { color: var(--muted); }
   .row { display: flex; gap: 12px; align-items: flex-start; }
   .seq { background: var(--c); color: #fff; border-radius: 50%; min-width: 32px; height: 32px; display: grid; place-items: center; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -554,8 +554,9 @@ function renderPhotos() {
   }));
 }
 $("#photos").addEventListener("click", (e) => {
-  if (!e.target.classList.contains("rm")) return;
-  draft.photos.splice(Number(e.target.dataset.i), 1);
+  const rm = e.target.closest(".rm");
+  if (!rm) return;
+  draft.photos.splice(Number(rm.dataset.i), 1);
   renderPhotos();
 });
 
