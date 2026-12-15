@@ -1045,8 +1045,8 @@ addEventListener("hashchange", () => location.reload());
 // ------------------------------------------------------------------ in-app browsers
 // Links tapped in Messenger, Facebook, Instagram and the like open in that app's own
 // browser: its saved data is separate from the phone's usual browser and can be
-// cleared when the app closes, and it can't add a Home Screen icon. Say so, and on
-// Android offer to open the page in the usual browser (iPhone apps don't allow that).
+// cleared when the app closes, and it can't add a Home Screen icon.
+// Tell drivers how to open the original link in their usual browser.
 function inAppName() {
   const ua = navigator.userAgent;
   if (/Instagram/i.test(ua)) return "Instagram";
@@ -1063,14 +1063,14 @@ function inAppName() {
 function showInAppWarning() {
   const app = inAppName();
   const box = $("#inapp");
-  if (!app || sessionStorage.getItem("sr-inapp-ok")) { box.hidden = true; return; }
-  const android = /Android/.test(navigator.userAgent);
-  // The page's #... can't ride inside an Android intent link, so it goes in ?go= and is put back on arrival.
-  const target = `${location.origin}${location.pathname}${location.hash ? `?go=${encodeURIComponent(location.hash.slice(1))}` : ""}`;
-  const intent = `intent://${target.replace(/^https?:\/\//, "")}#Intent;scheme=${location.protocol.replace(":", "")};end`;
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem("sr-inapp-ok") === "1"; } catch {}
+  if (!app || dismissed) { box.hidden = true; return; }
+  // Keep route details and backup credentials in the fragment, even on Android.
   box.innerHTML = `<b>You're in ${esc(app)}'s built-in browser</b>
-    Trips and deliveries saved here can be lost when ${app === "this app" ? "it" : esc(app)} closes. Open this page in the browser you normally use${android ? "" : `: tap the ••• or share button, then “Open in browser” (or “Open in Safari”)`}.
-    <div class="btns">${android ? `<a class="btn primary" href="${esc(intent)}">Open in my browser</a>` : ""}<button class="btn" data-act="inapp-ok">Stay here</button></div>`;
+    Deliveries saved here can be lost when this app closes. Before you start, use the menu or share button
+    to open the original link in your usual browser. If needed, copy the original link and paste it into your browser.
+    <div class="btns"><button class="btn" data-act="inapp-ok">Stay here</button></div>`;
   box.hidden = false;
   box.querySelector("[data-act=inapp-ok]").addEventListener("click", () => { try { sessionStorage.setItem("sr-inapp-ok", "1"); } catch {} box.hidden = true; });
 }
@@ -1078,9 +1078,8 @@ function showInAppWarning() {
 // ------------------------------------------------------------------ boot
 (async () => {
   try {
-    // Arrived from "Open in my browser": put the link's #... back where it belongs.
-    const go = new URLSearchParams(location.search).get("go");
-    if (go != null) history.replaceState(null, "", `${location.pathname}#${go}`);
+    // Strip any obsolete handover query without using it as a route.
+    if (new URLSearchParams(location.search).has("go")) history.replaceState(null, "", location.pathname + location.hash);
     showInAppWarning();
     navigator.storage?.persist?.().catch(() => {});
     if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
