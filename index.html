@@ -92,16 +92,23 @@
   .error { padding: 40px 16px; text-align: center; color: var(--bad); font-weight: 700; }
 
   /* Recording a delivery: its own page in the normal scroll, not a panel floating over the
-     trip. iPhone Safari scrolls the page behind a floating panel and misplaces taps in it
-     once the keyboard or camera has been open, which left Save out of reach. Cancel and
-     Save stay pinned to the bottom of the screen. */
+     trip (iPhone Safari scrolls the page behind a floating panel). Cancel and Save sit in the
+     header at the top, as on the iPhone's own edit screens, and again at the end of the
+     form. Never pinned to the bottom edge: Safari's address bar and in-app browsers'
+     toolbars sit there and can swallow the tap. */
   body.recording #map, body.recording #main, body.recording #inapp { display: none !important; }
+  body.recording header h1, body.recording header p, body.recording #progress { display: none !important; }
+  .record-bar { display: none; align-items: center; gap: 10px; }
+  body.recording .record-bar { display: flex; }
+  .record-bar span { flex: 1; min-width: 0; text-align: center; font-weight: 700; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar-btn { flex: none; min-height: 44px; min-width: 88px; padding: 8px 16px; border-radius: var(--radius-pill); border: 1.5px solid rgba(255,255,255,.7); background: transparent; color: #fff; font-weight: 600; font-size: 16px; cursor: pointer; }
+  .bar-btn.save { background: var(--cyan); border-color: var(--cyan); color: var(--navy); font-weight: 700; }
+  .bar-btn:disabled, .btn:disabled { opacity: .55; }
   .record { background: #fff; min-height: calc(100vh - 80px); min-height: calc(100dvh - 80px); padding: 18px 16px 0; display: flex; flex-direction: column; }
   .record h2 { margin: 0 0 2px; font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -.02em; }
   .record h2:focus { outline: none; }
   .record-fields { flex: 1; }
-  .record-actions { position: sticky; bottom: 0; z-index: 5; background: #fff; margin: 4px -16px 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--line); box-shadow: 0 -6px 14px -10px rgba(0,38,62,.25); }
+  .record-actions { margin: 4px -16px 0; padding: 14px 16px calc(96px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
   .record-actions .btns { margin-top: 0; }
   .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1.5px solid var(--line); border-radius: var(--radius-pill); overflow: hidden; margin: 14px 0; }
   .seg button { border: 0; background: #fff; min-height: 50px; padding: 11px; font-weight: 600; cursor: pointer; color: var(--muted); }
@@ -166,7 +173,7 @@ button.link { background: none; border: 0; color: var(--blue); font: inherit; fo
 </style>
 </head>
 <body>
-<header><h1 id="title">Loading…</h1><p id="sub"></p><div class="progress" id="progress"><div id="bar"></div></div></header>
+<header><div class="record-bar"><button type="button" class="bar-btn" id="barCancel">Cancel</button><span id="barTitle"></span><button type="button" class="bar-btn save" id="barSave">Save</button></div><h1 id="title">Loading…</h1><p id="sub"></p><div class="progress" id="progress"><div id="bar"></div></div></header>
 <div id="map" hidden></div>
 <div id="inapp" class="inapp" role="alert" hidden></div>
 <main id="main"></main>
@@ -589,6 +596,7 @@ function openSheet(stop) {
   const existing = pods.get(stop.seq);
   draft = existing ? { ...existing, photos: [...(existing.photos || [])] } : { key, seq: stop.seq, status: "delivered", reason: "Nobody home", recipient: "", note: "", photos: [], at: null, loc: null };
   $("#sheetTitle").textContent = `Stop ${stop.seq} · ${stop.name || stop.address}${stop.order_no ? ` · Order ${stop.order_no}` : ""}`;
+  $("#barTitle").textContent = `Stop ${stop.seq}`;
   $("#sheetAddr").textContent = stop.name ? stop.address : "";
   $("#sheetNote").hidden = !stop.notes;
   $("#sheetNote").innerHTML = stop.notes ? `${esc(stop.notes)}${phoneButtons(stop.notes)}` : "";
@@ -661,6 +669,7 @@ function captureLocation() {
 }
 
 $("#sheetCancel").addEventListener("click", closeSheet);
+$("#barCancel").addEventListener("click", closeSheet);
 $("#sheetBg").addEventListener("click", (e) => {
   const c = e.target.closest("[data-copy]");
   if (c) copyText(c.dataset.copy, c);
@@ -668,7 +677,9 @@ $("#sheetBg").addEventListener("click", (e) => {
 // Save never fails quietly: a missing name is pointed out at the field, and anything else
 // that goes wrong says so, with the form left open to try again.
 let saving = false;
-$("#sheetSave").addEventListener("click", async () => {
+const saveButtons = () => [$("#sheetSave"), $("#barSave")];
+saveButtons().forEach((b) => b.addEventListener("click", saveClick));
+async function saveClick() {
   if (saving || !draft) return;
   const by = cleanName($("#podBy").value);
   if (!by) {
@@ -677,12 +688,12 @@ $("#sheetSave").addEventListener("click", async () => {
     $("#podBy").focus({ preventScroll: true });
     return;
   }
-  const btn = $("#sheetSave");
-  saving = true; btn.disabled = true; btn.textContent = "Saving…";
+  saving = true;
+  saveButtons().forEach((b) => { b.disabled = true; b.textContent = "Saving…"; });
   try { await saveDraft(by); }
   catch (err) { alert(`Couldn't save this delivery: ${err?.message || err}\n\nThe form is still open: press Save to try again.`); }
-  finally { saving = false; btn.disabled = false; btn.textContent = "Save"; }
-});
+  finally { saving = false; saveButtons().forEach((b) => { b.disabled = false; b.textContent = "Save"; }); }
+}
 $("#podBy").addEventListener("input", () => { $("#podByError").hidden = true; });
 async function saveDraft(by) {
   const rec = { ...draft, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim(), by };
