@@ -119,6 +119,8 @@
   .photos .add-photo { margin: 0; aspect-ratio: 1; border: 2px dashed var(--green-tint); background: var(--green-soft); border-radius: var(--radius-input); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; color: var(--green); font-weight: 600; font-size: 15px; cursor: pointer; padding: 6px; }
   .photos .add-photo .ic { width: 26px; height: 26px; }
   .loc { font-size: 14px; color: var(--muted); margin-bottom: 12px; }
+  .field-error { margin: 6px 0 0; color: var(--bad); font-size: 15px; font-weight: 700; }
+  #podBy[aria-describedby]:has(+ .field-error:not([hidden])) { border-color: var(--bad); }
 
   /* home */
   .trip { background: #fff; border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-sm); padding: 16px; margin-bottom: 10px; }
@@ -155,7 +157,7 @@
 .whorow .btn { flex: 0 0 auto; padding: 10px 16px; }
 .wholine { margin: 0 0 12px; font-size: 15px; color: var(--muted); }
 button.link { background: none; border: 0; color: var(--blue); font: inherit; font-weight: 600; padding: 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 12px 18px; border-radius: var(--radius-pill); font-size: 15px; font-weight: 500; box-shadow: 0 4px 16px -2px rgba(0, 38, 62, .25); z-index: 3000; max-width: 90vw; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 12px 18px; border-radius: var(--radius-pill); font-size: 15px; font-weight: 500; box-shadow: 0 4px 16px -2px rgba(0, 38, 62, .25); z-index: 3000; width: max-content; max-width: 90vw; text-align: center; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 @media (max-width: 440px) {
   .whorow { flex-direction: column; }
@@ -189,7 +191,8 @@ button.link { background: none; border: 0; color: var(--blue); font: inherit; fo
       <label>Photos</label>
       <div class="photos" id="photos"></div>
     </div>
-    <div class="field"><label for="podBy">Delivered by</label><input type="text" id="podBy" autocomplete="name" maxlength="60" placeholder="Your name"></div>
+    <div class="field"><label for="podBy">Delivered by</label><input type="text" id="podBy" autocomplete="name" maxlength="60" placeholder="Your name" aria-describedby="podByError">
+      <p class="field-error" id="podByError" role="alert" hidden>Type your name here, then press Save.</p></div>
     <div class="field"><label for="recipient">Received by (optional)</label><input type="text" id="recipient" autocomplete="off" placeholder="Name"></div>
     <div class="field"><label for="podNote">Note (optional)</label><textarea id="podNote" rows="2" placeholder="e.g. Left with neighbour at no. 14"></textarea></div>
     <div class="loc" id="locStatus"></div>
@@ -253,7 +256,7 @@ async function store(name, mode, fn) {
     const t = d.transaction(name, mode);
     const s = t.objectStore(name);
     let out;
-    Promise.resolve(fn(s)).then((r) => (out = r));
+    Promise.resolve(fn(s)).then((r) => (out = r), () => {}); // a failed request fails the transaction: reported below
     t.oncomplete = () => resolve(out);
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error || new Error("Storage failed (phone storage may be full)."));
@@ -322,7 +325,7 @@ async function compressPhoto(file) {
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
   canvas.getContext("2d").drawImage(src, 0, 0, canvas.width, canvas.height);
-  return new Promise((res) => canvas.toBlob(res, "image/jpeg", PHOTO_QUALITY));
+  return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't shrink that photo. Try taking it again."))), "image/jpeg", PHOTO_QUALITY));
 }
 const thumbUrls = new Set();
 function blobUrl(blob) { const u = URL.createObjectURL(blob); thumbUrls.add(u); return u; }
@@ -462,9 +465,19 @@ async function setWho(name) {
   if (rec) await putRoute({ ...rec, who });
 }
 
+// Anything unexpected says so on screen, instead of a button seeming to do nothing.
+let lastProblem = 0;
+function problem(what) {
+  if (Date.now() - lastProblem < 4000) return;
+  lastProblem = Date.now();
+  toast(`Something went wrong: ${String(what?.message || what || "unknown problem").slice(0, 140)}`);
+}
+addEventListener("error", (e) => { if (e.message && !/ResizeObserver/.test(e.message)) problem(e.error || e.message); });
+addEventListener("unhandledrejection", (e) => problem(e.reason));
 function toast(msg) {
+  document.querySelectorAll(".toast").forEach((x) => x.remove()); // the newest message only
   const t = document.createElement("div");
-  t.className = "toast"; t.textContent = msg;
+  t.className = "toast"; t.setAttribute("role", "status"); t.textContent = msg;
   document.body.append(t);
   setTimeout(() => t.remove(), 5000);
 }
@@ -584,6 +597,7 @@ function openSheet(stop) {
   $("#podNote").value = draft.note || "";
   $("#podBy").value = draft.by || who || assigned || myName();
   $("#sheetClear").hidden = !existing;
+  $("#podByError").hidden = true;
   setStatus(draft.status);
   renderPhotos();
   $("#locStatus").textContent = "";
@@ -651,10 +665,27 @@ $("#sheetBg").addEventListener("click", (e) => {
   const c = e.target.closest("[data-copy]");
   if (c) copyText(c.dataset.copy, c);
 });
+// Save never fails quietly: a missing name is pointed out at the field, and anything else
+// that goes wrong says so, with the form left open to try again.
+let saving = false;
 $("#sheetSave").addEventListener("click", async () => {
-  const rec = { ...draft, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim() };
-  rec.by = cleanName($("#podBy").value);
-  if (!rec.by) { $("#podBy").focus(); $("#podBy").placeholder = "Your name is needed"; return; }
+  if (saving || !draft) return;
+  const by = cleanName($("#podBy").value);
+  if (!by) {
+    $("#podByError").hidden = false;
+    $("#podBy").scrollIntoView({ block: "center" });
+    $("#podBy").focus({ preventScroll: true });
+    return;
+  }
+  const btn = $("#sheetSave");
+  saving = true; btn.disabled = true; btn.textContent = "Saving…";
+  try { await saveDraft(by); }
+  catch (err) { alert(`Couldn't save this delivery: ${err?.message || err}\n\nThe form is still open: press Save to try again.`); }
+  finally { saving = false; btn.disabled = false; btn.textContent = "Save"; }
+});
+$("#podBy").addEventListener("input", () => { $("#podByError").hidden = true; });
+async function saveDraft(by) {
+  const rec = { ...draft, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim(), by };
   if (!who) { await setWho(rec.by); }
   if (rec.restored && rec.photos.length) { delete rec.restored; delete rec.officePhotos; } // new photos replace the office's
   // at: when this outcome was recorded (a changed outcome gets a new time); first_at: the first visit.
@@ -664,14 +695,17 @@ $("#sheetSave").addEventListener("click", async () => {
   if (!rec.at || (before && before.status !== rec.status)) rec.at = now;
   rec.rev = newRev();
   delete rec.superseded; // the driver's own new edit: the newest version again
-  try { await saveWithOutbox(rec, sheetUrl ? outboxItem(rec.seq, rec.rev) : null); }
-  catch (err) { alert(`Couldn't save on this phone: ${err.message}`); return; }
+  await saveWithOutbox(rec, sheetUrl ? outboxItem(rec.seq, rec.rev) : null);
   pods.set(rec.seq, rec);
   syncNow();
   closeSheet(); renderRoute();
-  const next = route.stops.find((s) => !pods.has(s.seq));
-  if (next) document.getElementById(`s${next.seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-});
+  // Carry on from here: the next stop not yet recorded after this one (else the first left),
+  // or this stop when every stop is done. Not back to stop 1 after recording stop 9.
+  const after = route.stops.filter((s) => !pods.has(s.seq));
+  const next = after.find((s) => s.seq > rec.seq) || after[0];
+  document.getElementById(`s${(next || rec).seq}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  toast(`Stop ${rec.seq} saved: ${rec.status === "delivered" ? "delivered" : "couldn't deliver"}`);
+}
 $("#sheetClear").addEventListener("click", async () => {
   if (!confirm("Remove this delivery record and its photos?")) return;
   try { await saveWithOutbox({ key, seq: draft.seq }, sheetUrl ? outboxItem(draft.seq, newRev()) : null, true); }
