@@ -2,7 +2,8 @@
 // opens (and photos/PDFs still work) with no signal or after a reload, while
 // an updated page is picked up on the first load with signal.
 // Map tiles are not stored; they just appear when there's signal.
-const CACHE = "driver-page-v29";
+// The number at the foot of the page (index.html) is this one: change both together.
+const CACHE = "driver-page-v30";
 const ASSETS = [
   "./",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",

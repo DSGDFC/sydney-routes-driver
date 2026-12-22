@@ -96,7 +96,8 @@
      header at the top, as on the iPhone's own edit screens, and again at the end of the
      form. Never pinned to the bottom edge: Safari's address bar and in-app browsers'
      toolbars sit there and can swallow the tap. */
-  body.recording #map, body.recording #main, body.recording #inapp { display: none !important; }
+  .version { text-align: center; color: var(--muted); font-size: 13px; margin: 0; padding: 0 16px calc(20px + env(safe-area-inset-bottom)); }
+  body.recording #map, body.recording #main, body.recording #inapp, body.recording .version { display: none !important; }
   body.recording header h1, body.recording header p, body.recording #progress { display: none !important; }
   .record-bar { display: none; align-items: center; gap: 10px; }
   body.recording .record-bar { display: flex; }
@@ -164,7 +165,7 @@
 .whorow .btn { flex: 0 0 auto; padding: 10px 16px; }
 .wholine { margin: 0 0 12px; font-size: 15px; color: var(--muted); }
 button.link { background: none; border: 0; color: var(--blue); font: inherit; font-weight: 600; padding: 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 12px 18px; border-radius: var(--radius-pill); font-size: 15px; font-weight: 500; box-shadow: 0 4px 16px -2px rgba(0, 38, 62, .25); z-index: 3000; width: max-content; max-width: 90vw; text-align: center; }
+.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 12px 18px; border-radius: var(--radius-pill); font-size: 15px; font-weight: 500; box-shadow: 0 4px 16px -2px rgba(0, 38, 62, .25); z-index: 3000; width: max-content; max-width: 90vw; text-align: center; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 @media (max-width: 440px) {
   .whorow { flex-direction: column; }
@@ -177,6 +178,7 @@ button.link { background: none; border: 0; color: var(--blue); font: inherit; fo
 <div id="map" hidden></div>
 <div id="inapp" class="inapp" role="alert" hidden></div>
 <main id="main"></main>
+<p class="version">Driver page version 30</p>
 
 <section class="record" id="sheetBg" aria-labelledby="sheetTitle" hidden>
   <div class="record-fields">
@@ -239,14 +241,33 @@ function db() {
       // Live updates waiting to reach the Google Sheet (latest one per stop).
       if (!d.objectStoreNames.contains("outbox")) d.createObjectStore("outbox", { keyPath: "id" });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // iPhones close the storage of a page left in the background: open it again next time
+      req.result.onclose = req.result.onversionchange = () => { try { req.result.close(); } catch {} dbp = null; };
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
   });
+  dbp.catch(() => { dbp = null; }); // a failed open isn't kept: the next try starts afresh
   return dbp;
 }
+// Some iPhones refuse photos in storage as they are (private tabs, older iOS). Their bytes
+// are always accepted, and are turned back into photos when read.
+const photosAsBytes = async (rec) => ({ ...rec, photos: await Promise.all((rec.photos || []).map(async (b) => ({ bytes: await b.arrayBuffer(), type: b.type }))) });
+const photosBack = (rec) => { if (rec?.photos) rec.photos = rec.photos.map((p) => (p.bytes ? new Blob([p.bytes], { type: p.type }) : p)); return rec; };
+// Phone storage can stop answering without an error: say so rather than "Saving…" for ever.
+// The write may still finish later; saving again puts the same record, so that does no harm.
+const within = (ms, work) => { let t; return Promise.race([work, new Promise((_, no) => { t = setTimeout(() => no(new Error("This phone's storage isn't answering. Close this page, open the trip again and retry.")), ms); })]).finally(() => clearTimeout(t)); };
 // Saving a record (or removing it) and queueing it for the office happen together:
 // either both are stored or neither is.
 async function saveWithOutbox(rec, item, remove) {
+  try { return await within(10000, writeRecord(rec, item, remove)); }
+  catch { // once more, on freshly opened storage
+    dbp = null;
+    return within(10000, writeRecord(remove ? rec : await photosAsBytes(rec), item, remove));
+  }
+}
+async function writeRecord(rec, item, remove) {
   const d = await db();
   return new Promise((resolve, reject) => {
     const t = d.transaction(item ? ["pod", "outbox"] : ["pod"], "readwrite");
@@ -273,9 +294,12 @@ const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result)
 const getRoute = (key) => store("routes", "readonly", (s) => req(s.get(key)));
 const putRoute = (rec) => store("routes", "readwrite", (s) => req(s.put(rec)));
 const allRoutes = () => store("routes", "readonly", (s) => req(s.getAll()));
-const getPods = (key) => store("pod", "readonly", (s) => req(s.index("byRoute").getAll(key)));
-const getPod = (key, seq) => store("pod", "readonly", (s) => req(s.get([key, seq])));
-const putPod = (rec) => store("pod", "readwrite", (s) => req(s.put(rec)));
+const getPods = (key) => store("pod", "readonly", (s) => req(s.index("byRoute").getAll(key))).then((list) => list.map(photosBack));
+const getPod = (key, seq) => store("pod", "readonly", (s) => req(s.get([key, seq]))).then(photosBack);
+const putPod = async (rec) => {
+  try { return await store("pod", "readwrite", (s) => req(s.put(rec))); }
+  catch { const plain = await photosAsBytes(rec); return store("pod", "readwrite", (s) => req(s.put(plain))); }
+};
 const deletePod = (key, seq) => store("pod", "readwrite", (s) => req(s.delete([key, seq])));
 const putOutbox = (rec) => store("outbox", "readwrite", (s) => req(s.put(rec)));
 const allOutbox = () => store("outbox", "readonly", (s) => req(s.getAll()));
@@ -345,9 +369,9 @@ const gmaps = (s) => `https://www.google.com/maps/dir/?api=1&destination=${s.lat
 const amaps = (s) => `https://maps.apple.com/?daddr=${s.lat},${s.lng}&dirflg=d`;
 const tripKey = (r) => `${r.id}-${r.d}`;
 // Phone numbers in a stop's notes get a Copy button (paste into the phone app or a text).
-const PHONE = /(?:\+?61[\s-]?|0)[2-478](?:[\s-]?\d){8}\b/g;
+const PHONE = /(?:\+?61[\s-]?|0)[2-478](?:[\s-]?\d){8}\b|\b4\d{8}\b/g; // the last: a spreadsheet dropped the 0
 function phoneButtons(text) {
-  const nums = [...new Set((String(text).match(PHONE) || []).map((n) => n.replace(/[\s-]/g, "")))];
+  const nums = [...new Set((String(text).match(PHONE) || []).map((n) => n.replace(/[\s-]/g, "").replace(/^4(?=\d{8}$)/, "04")))];
   return nums.length ? `<div class="phones">${nums.map((n) => `<button type="button" class="btn small" data-copy="${esc(n)}">Copy ${esc(n.replace(/^(\+?61|0)(4\d\d|\d)(\d{3,4})(\d{3,4})$/, "$1$2 $3 $4"))}</button>`).join("")}</div>` : "";
 }
 function copyText(v, btn) {
@@ -642,12 +666,16 @@ function renderPhotos() {
     + `<label class="add-photo">${icon("camera")} Take photo<input type="file" accept="image/*" capture="environment" hidden class="photoInput"></label>`
     + `<label class="add-photo">${icon("image")} Choose photo<input type="file" accept="image/*" multiple hidden class="photoInput"></label>`;
   box.querySelectorAll(".photoInput").forEach((inp) => inp.addEventListener("change", async (e) => {
-    const files = [...e.target.files];
+    const files = [...e.target.files], forDraft = draft;
     e.target.value = "";
-    for (const f of files) {
-      try { draft.photos.push(await compressPhoto(f)); } catch (err) { alert(err.message); }
-    }
-    renderPhotos();
+    // Save waits for these, and they stay with the stop they were taken for
+    const work = (async () => {
+      for (const f of files) {
+        try { forDraft.photos.push(await compressPhoto(f)); } catch (err) { if (draft === forDraft) alert(err.message); }
+      }
+      if (draft === forDraft) renderPhotos();
+    })();
+    forDraft.adding = Promise.all([forDraft.adding, work]);
   }));
 }
 $("#photos").addEventListener("click", (e) => {
@@ -678,6 +706,8 @@ $("#sheetBg").addEventListener("click", (e) => {
 // that goes wrong says so, with the form left open to try again.
 let saving = false;
 const saveButtons = () => [$("#sheetSave"), $("#barSave")];
+const cancelButtons = () => [$("#sheetCancel"), $("#barCancel")];
+const saveLabel = (text) => saveButtons().forEach((b) => { b.textContent = text; });
 saveButtons().forEach((b) => b.addEventListener("click", saveClick));
 async function saveClick() {
   if (saving || !draft) return;
@@ -689,15 +719,20 @@ async function saveClick() {
     return;
   }
   saving = true;
-  saveButtons().forEach((b) => { b.disabled = true; b.textContent = "Saving…"; });
-  try { await saveDraft(by); }
+  [...saveButtons(), ...cancelButtons()].forEach((b) => { b.disabled = true; });
+  try {
+    if (draft.adding) { saveLabel("Adding photos…"); await draft.adding; }
+    saveLabel("Saving…");
+    await saveDraft(by);
+  }
   catch (err) { alert(`Couldn't save this delivery: ${err?.message || err}\n\nThe form is still open: press Save to try again.`); }
-  finally { saving = false; saveButtons().forEach((b) => { b.disabled = false; b.textContent = "Save"; }); }
+  finally { saving = false; saveLabel("Save"); [...saveButtons(), ...cancelButtons()].forEach((b) => { b.disabled = false; }); }
 }
 $("#podBy").addEventListener("input", () => { $("#podByError").hidden = true; });
 async function saveDraft(by) {
-  const rec = { ...draft, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim(), by };
-  if (!who) { await setWho(rec.by); }
+  const { adding, ...held } = draft;
+  const rec = { ...held, reason: draft.status === "failed" ? $("#reason").value : "", recipient: $("#recipient").value.trim(), note: $("#podNote").value.trim(), by };
+  if (!who) await setWho(rec.by).catch(() => {}); // only the trip's own label: the record has the name
   if (rec.restored && rec.photos.length) { delete rec.restored; delete rec.officePhotos; } // new photos replace the office's
   // at: when this outcome was recorded (a changed outcome gets a new time); first_at: the first visit.
   const before = pods.get(rec.seq);
@@ -708,6 +743,10 @@ async function saveDraft(by) {
   delete rec.superseded; // the driver's own new edit: the newest version again
   await saveWithOutbox(rec, sheetUrl ? outboxItem(rec.seq, rec.rev) : null);
   pods.set(rec.seq, rec);
+  // Saved. Anything that goes wrong from here is about the screen, not the record.
+  try { afterSave(rec); } catch (err) { problem(err); }
+}
+function afterSave(rec) {
   syncNow();
   closeSheet(); renderRoute();
   // Carry on from here: the next stop not yet recorded after this one (else the first left),
