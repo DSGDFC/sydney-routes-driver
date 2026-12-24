@@ -13,7 +13,7 @@
      van: big targets, bold names. Yellow still means check, red means a problem. */
   :root { --c: #1f4e9c; --green: #006f93; --green-deep: #004f6b; --green-soft: #e2f3fa; --green-tint: #9bd4ea; --navy: #00263e; --cyan: #00a5da;
     --yellow: #f4c20d; --yellow-soft: #fef7e0; --yellow-edge: #f4c20d; --yellow-ink: #5c4200;
-    --blue: #006f93; --blue-soft: #e2f3fa; --line: #dce6ee; --hair: #eaf1f6; --muted: #3d5263; --text: #0f2435; --ink: #00263e; --bg: #edf6fb;
+    --blue: #006f93; --blue-soft: #e2f3fa; --line: #dce6ee; --hair: #eaf1f6; --muted: #3d5263; --text: #0f2435; --ink: #00263e; --bg: #edf6fb; --spent: #5b6e7e; --field: #7b8d9c; --edge: #b9c8d4;
     --ok: #0e7a4a; --bad: #c9302c; --bad-soft: #fef1f0; --bad-edge: #f9c6c2;
     --radius-card: 16px; --radius-input: 12px; --radius-pill: 9999px;
     --shadow-sm: 0 0 4px -2px rgba(0, 38, 62, .12), 0 1px 3px rgba(0, 38, 62, .05);
@@ -24,7 +24,8 @@
   body { margin: 0; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); -webkit-font-smoothing: antialiased; }
   ::selection { background: var(--green-tint); }
   button, input, select, textarea { font: inherit; color: inherit; }
-  :focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
+  :focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+  header :focus-visible, .card.next :focus-visible { outline-color: var(--cyan); }
   header { background: var(--navy); box-shadow: inset 0 -3px 0 var(--cyan); color: #fff; padding: 14px 18px 14px; padding-top: calc(14px + env(safe-area-inset-top)); position: sticky; top: 0; z-index: 1100; }
   header h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.025em; display: flex; align-items: center; gap: 10px; }
   header h1[data-n]::before { content: attr(data-n); flex: none; display: inline-grid; place-items: center; width: 30px; height: 33px; padding-bottom: 5px; background: var(--c); color: #fff; font-size: 14px; font-weight: 700; clip-path: polygon(0 0,100% 0,100% 68%,50% 100%,0 68%); box-shadow: none; outline: 2px solid #fff; }
@@ -48,7 +49,7 @@
   .card.done .name { color: var(--muted); }
   .row { display: flex; gap: 12px; align-items: flex-start; }
   .seq { background: var(--c); color: #fff; border-radius: 50%; min-width: 32px; height: 32px; display: grid; place-items: center; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .done .seq { background: #9aa8b2; }
+  .done .seq { background: var(--spent); }
   .info { flex: 1; min-width: 0; }
   .name { font-weight: 700; font-size: 18px; line-height: 1.25; color: var(--ink); letter-spacing: -.01em; }
   .addr { color: var(--muted); font-size: 16px; margin-top: 2px; }
@@ -65,7 +66,7 @@
   .thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
   .thumbs img { width: 48px; height: 48px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
   .btns { display: flex; gap: 8px; margin-top: 12px; }
-  .btn { flex: 1; display: grid; place-items: center; text-align: center; min-height: 50px; padding: 10px 14px; border-radius: var(--radius-pill); border: 1.5px solid var(--line); background: #fff; color: var(--green); text-decoration: none; font-weight: 600; font-size: 16px; cursor: pointer; transition: background .15s, border-color .15s, box-shadow .15s; }
+  .btn { flex: 1; display: grid; place-items: center; text-align: center; min-height: 50px; padding: 10px 14px; border-radius: var(--radius-pill); border: 1.5px solid var(--edge); background: #fff; color: var(--green); text-decoration: none; font-weight: 600; font-size: 16px; cursor: pointer; transition: background .15s, border-color .15s, box-shadow .15s; }
   .btn:active { transform: translateY(1px); }
   .card .btns, .trip .btns { flex-wrap: wrap; }
   .card .btns:has(> :nth-child(3)) .btn.primary, .trip .btns:has(> :nth-child(3)) .btn.primary { flex-basis: 100%; }
@@ -87,7 +88,7 @@
   .end { text-align: center; color: var(--muted); padding: 10px 0 16px; font-size: 15px; font-weight: 500; }
   .hint { color: var(--muted); font-size: 14px; line-height: 1.45; }
   .pin { background: var(--c); color: #fff; border: 2px solid #fff; border-radius: 50%; width: 24px; height: 24px; display: grid; place-items: center; font: 700 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif; box-shadow: 0 1px 3px rgba(0,38,62,.4); }
-  .pin.done { background: #9aa8b2; }
+  .pin.done { background: var(--spent); }
   .pin.depot { border-radius: 4px; background: var(--navy); }
   .error { padding: 40px 16px; text-align: center; color: var(--bad); font-weight: 700; }
 
@@ -106,20 +107,20 @@
   .bar-btn.save { background: var(--cyan); border-color: var(--cyan); color: var(--navy); font-weight: 700; }
   .bar-btn:disabled, .btn:disabled { opacity: .55; }
   .record { background: #fff; min-height: calc(100vh - 80px); min-height: calc(100dvh - 80px); padding: 18px 16px 0; display: flex; flex-direction: column; }
-  .record h2 { margin: 0 0 2px; font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -.02em; }
-  .record h2:focus { outline: none; }
+  .record h1 { margin: 0 0 2px; font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -.02em; }
+  .record h1:focus { outline: none; }
   .record-fields { flex: 1; }
   .record-actions { margin: 4px -16px 0; padding: 14px 16px calc(96px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
   .record-actions .btns { margin-top: 0; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1.5px solid var(--line); border-radius: var(--radius-pill); overflow: hidden; margin: 14px 0; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1.5px solid var(--edge); border-radius: var(--radius-pill); overflow: hidden; margin: 14px 0; }
   .seg button { border: 0; background: #fff; min-height: 50px; padding: 11px; font-weight: 600; cursor: pointer; color: var(--muted); }
   .seg button + button { border-left: 1.5px solid var(--line); }
   .seg button.on.ok { background: var(--ok); color: #fff; }
   .seg button.on.bad { background: var(--bad); color: #fff; }
   .field { margin-bottom: 14px; }
   .field label { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
-  .field input[type=text], .field select, .field textarea { width: 100%; border: 1.5px solid var(--line); border-radius: var(--radius-input); padding: 11px 12px; background: #fff; font-size: 16px; }
-  .field input:focus, .field select:focus, .field textarea:focus, .whobox input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(0, 165, 218, .18); }
+  .field input[type=text], .field select, .field textarea { width: 100%; border: 1.5px solid var(--field); border-radius: var(--radius-input); padding: 11px 12px; background: #fff; font-size: 16px; }
+  .field input:focus, .field select:focus, .field textarea:focus, .whobox input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 1px var(--green), 0 0 0 4px rgba(0, 165, 218, .2); }
   .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .photos .ph { position: relative; aspect-ratio: 1; }
   .photos img { width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius-input); border: 1px solid var(--line); }
@@ -132,7 +133,7 @@
 
   /* home */
   .trip { background: #fff; border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-sm); padding: 16px; margin-bottom: 10px; }
-  .trip h3 { margin: 0 0 2px; font-size: 17px; font-weight: 700; color: var(--ink); letter-spacing: -.02em; }
+  .trip h2 { margin: 0 0 2px; font-size: 17px; font-weight: 700; color: var(--ink); letter-spacing: -.02em; }
   .trip.fresh { border: 2px solid var(--cyan); }
   .trip .new { color: var(--green); }
   .home-h { margin: 18px 0 8px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
@@ -161,11 +162,13 @@
 .whobox label { font-size: 15px; }
 .whobox .hint { display: block; font-size: 14px; }
 .whorow { display: flex; gap: 8px; }
-.whorow input { flex: 1; min-width: 0; font: inherit; font-size: 17px; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: var(--radius-input); background: #fff; }
+.whorow input { flex: 1; min-width: 0; font: inherit; font-size: 17px; padding: 10px 12px; border: 1.5px solid var(--field); border-radius: var(--radius-input); background: #fff; }
 .whorow .btn { flex: 0 0 auto; padding: 10px 16px; }
 .wholine { margin: 0 0 12px; font-size: 15px; color: var(--muted); }
 button.link { background: none; border: 0; color: var(--blue); font: inherit; font-weight: 600; padding: 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
-.toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 12px 18px; border-radius: var(--radius-pill); font-size: 15px; font-weight: 500; box-shadow: 0 4px 16px -2px rgba(0, 38, 62, .25); z-index: 3000; width: max-content; max-width: 90vw; text-align: center; pointer-events: none; }
+.toast { position: fixed; left: 10px; right: 10px; top: calc(8px + env(safe-area-inset-top)); min-height: 62px; display: grid; place-items: center; background: var(--navy); color: #fff; padding: 10px 16px; border: 1px solid var(--cyan); border-radius: var(--radius-card); font-size: 16px; font-weight: 600; box-shadow: 0 4px 16px -2px rgba(0, 38, 62, .25); z-index: 3000; text-align: center; pointer-events: none; }
+/* Over the trip's name, where there's nothing to press; while recording that's where Save is */
+body.recording .toast { top: auto; bottom: calc(20px + env(safe-area-inset-bottom)); min-height: 0; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 @media (max-width: 440px) {
   .whorow { flex-direction: column; }
@@ -178,11 +181,11 @@ button.link { background: none; border: 0; color: var(--blue); font: inherit; fo
 <div id="map" hidden></div>
 <div id="inapp" class="inapp" role="alert" hidden></div>
 <main id="main"></main>
-<p class="version">Driver page version 30</p>
+<footer class="version">Driver page version 31</footer>
 
-<section class="record" id="sheetBg" aria-labelledby="sheetTitle" hidden>
+<section class="record" id="sheetBg" role="main" aria-labelledby="sheetTitle" hidden>
   <div class="record-fields">
-    <h2 id="sheetTitle" tabindex="-1"></h2>
+    <h1 id="sheetTitle" tabindex="-1"></h1>
     <div class="hint" id="sheetAddr"></div>
     <div class="note" id="sheetNote" hidden></div>
     <div class="seg">
@@ -363,16 +366,19 @@ function blobUrl(blob) { const u = URL.createObjectURL(blob); thumbUrls.add(u); 
 function freeThumbs() { thumbUrls.forEach((u) => URL.revokeObjectURL(u)); thumbUrls.clear(); }
 
 // ------------------------------------------------------------------ helpers
-const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const fmtDateTime = (iso) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString("en-AU", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) // as the ETAs are written;
+const fmtDateTime = (iso) => new Date(iso).toLocaleString("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const gmaps = (s) => `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=driving`;
 const amaps = (s) => `https://maps.apple.com/?daddr=${s.lat},${s.lng}&dirflg=d`;
 const tripKey = (r) => `${r.id}-${r.d}`;
 // Phone numbers in a stop's notes get a Copy button (paste into the phone app or a text).
 const PHONE = /(?:\+?61[\s-]?|0)[2-478](?:[\s-]?\d){8}\b|\b4\d{8}\b/g; // the last: a spreadsheet dropped the 0
+// 0405 181 853, +61 405 181 853, 02 9876 5432
+const nicePhone = (n) => n.replace(/^(\+?61|0)(4\d\d|\d)(\d{3,4})(\d{3,4})$/, (_, code, a, b, c) => `${code}${code === "0" ? "" : " "}${a} ${b} ${c}`);
+const noteText = (text) => esc(String(text).replace(PHONE, (n) => n.replace(/ /g, "\u00a0"))); // a number never breaks across lines
 function phoneButtons(text) {
   const nums = [...new Set((String(text).match(PHONE) || []).map((n) => n.replace(/[\s-]/g, "").replace(/^4(?=\d{8}$)/, "04")))];
-  return nums.length ? `<div class="phones">${nums.map((n) => `<button type="button" class="btn small" data-copy="${esc(n)}">Copy ${esc(n.replace(/^(\+?61|0)(4\d\d|\d)(\d{3,4})(\d{3,4})$/, "$1$2 $3 $4"))}</button>`).join("")}</div>` : "";
+  return nums.length ? `<div class="phones">${nums.map((n) => `<button type="button" class="btn small" data-copy="${esc(n)}">Copy ${esc(nicePhone(n))}</button>`).join("")}</div>` : "";
 }
 function copyText(v, btn) {
   const done = () => { const was = btn.textContent; btn.textContent = "Copied"; setTimeout(() => (btn.textContent = was), 1500); };
@@ -447,7 +453,7 @@ async function showRoute(payloadText, linkSheet, linkAssigned, linkToken) {
     map.fitBounds(pts.length ? pts : [[route.start.lat, route.start.lng]], { padding: [20, 20] });
   }
   renderRoute();
-  restoreFromOffice().then((n) => { if (n) { renderRoute(); toast(`${n} earlier record${n > 1 ? "s" : ""} restored from the office backup`); } });
+  restoreFromOffice().then((n) => { if (n) { renderRoute(); toast(`${n} earlier record${n > 1 ? "s" : ""} brought back from the office`); } });
 }
 
 // A short link (#trip=<trip key>) names a trip the office stored. Fetch it once, then it
@@ -533,7 +539,7 @@ function renderRoute() {
     ahead = `<a class="btn wide ahead" href="https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&waypoints=${encodeURIComponent(wps)}&travelmode=driving" target="_blank" rel="noopener">Next ${bulk.length} stops in Google Maps</a>`;
   }
   // Once every stop is recorded the green box above the list has the (only) Make PDF button
-  const toolbar = `<div class="toolbar">${remaining.length || !route.stops.length ? `<button class="link" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
+  const toolbar = `<div class="toolbar">${remaining.length || !route.stops.length ? `<button class="btn" data-act="pdf">Make PDF</button>` : ""}<button class="btn" data-act="home">All trips</button></div>`;
   const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   // In-app browsers (Messenger, Facebook...) get the #inapp banner from showInAppWarning().
   if (askWho) {
@@ -555,11 +561,11 @@ function renderRoute() {
     let status = "";
     if (r) {
       const thumbs = r.photos?.length ? `<span class="thumbs">${r.photos.map((b) => `<img src="${blobUrl(b)}" alt="">`).join("")}</span>` : "";
-      const by = r.by && r.by !== who ? ` <span class="restored">· by ${esc(r.by)}</span>` : "";
-      const office = r.restored ? ` <span class="restored">· restored${r.officePhotos ? `, ${r.officePhotos} photo${r.officePhotos > 1 ? "s" : ""} in office Drive` : ""}</span>` : "";
+      const from = [r.by && r.by !== who && `by ${esc(r.by)}`, r.restored && `from the office's copy${r.officePhotos ? `, which has ${r.officePhotos} photo${r.officePhotos > 1 ? "s" : ""}` : ""}`].filter(Boolean).join(", ");
+      const by = from ? ` <span class="restored">${from[0].toUpperCase()}${from.slice(1)}</span>` : "";
       status = r.status === "delivered"
-        ? `<div class="status ok">${icon("check")} Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${by}${office} ${thumbs}</div>`
-        : `<div class="status bad">${icon("close")} Not delivered · ${esc(r.reason)}${by}${office} ${thumbs}</div>`;
+        ? `<div class="status ok">${icon("check")} Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${by} ${thumbs}</div>`
+        : `<div class="status bad">${icon("close")} Not delivered · ${esc(r.reason)}${by} ${thumbs}</div>`;
     }
     // A recorded stop folds to one line, so the next stop rises up the screen as the day goes on.
     if (r) return `<div class="card done" id="s${s.seq}"><div class="row"><div class="seq">${s.seq}</div>
@@ -571,7 +577,7 @@ function renderRoute() {
         <div class="info"><div class="name">${esc(s.name || s.address)}</div>${s.name ? `<div class="addr">${esc(s.address)}</div>` : ""}${orderText(s) ? `<div class="order">${esc(orderText(s))}</div>` : ""}
           <div class="meta">${s.window ? `Window ${esc(s.window[0] || "…")}–${esc(s.window[1] || "…")} · ` : ""}${s.service_min ? `${Math.round(s.service_min)} min on site` : ""}${s.demand ? ` · qty ${esc(s.demand)}` : ""}</div></div>
         <div class="time">${esc(s.arrive)}<small>ETA</small></div></div>
-      ${s.notes ? `<div class="note">${esc(s.notes)}${phoneButtons(s.notes)}</div>` : ""}
+      ${s.notes ? `<div class="note">${noteText(s.notes)}${phoneButtons(s.notes)}</div>` : ""}
       ${status}
       <div class="btns">
         ${r ? "" : `<a class="btn" href="${gmaps(s)}" target="_blank" rel="noopener">Google Maps</a>${ios ? `<a class="btn" href="${amaps(s)}" target="_blank" rel="noopener">Apple Maps</a>` : ""}`}
@@ -623,7 +629,7 @@ function openSheet(stop) {
   $("#barTitle").textContent = `Stop ${stop.seq}`;
   $("#sheetAddr").textContent = stop.name ? stop.address : "";
   $("#sheetNote").hidden = !stop.notes;
-  $("#sheetNote").innerHTML = stop.notes ? `${esc(stop.notes)}${phoneButtons(stop.notes)}` : "";
+  $("#sheetNote").innerHTML = stop.notes ? `${noteText(stop.notes)}${phoneButtons(stop.notes)}` : "";
   $("#reason").value = draft.reason || "Nobody home";
   $("#recipient").value = draft.recipient || "";
   $("#podNote").value = draft.note || "";
@@ -1115,7 +1121,7 @@ async function showHome() {
     const done = mine ? counts.get(mine.key) || 0 : 0;
     const open = mine ? `#r=${mine.payload}` : office.link;
     const status = !mine ? `<b class="new">New</b> · ${stops} stops` : `${done} of ${mine.stops} stops recorded`;
-    return `<div class="trip${!mine ? " fresh" : ""}"><h3>${esc(name)}${plan ? ` · ${esc(plan)}` : ""}</h3>
+    return `<div class="trip${!mine ? " fresh" : ""}"><h2>${esc(name)}${plan ? ` · ${esc(plan)}` : ""}</h2>
       <div class="hint">${esc(dayName(date) || new Date(t?.saved || Date.now()).toLocaleDateString())}${office?.sent ? ` · sent ${esc(new Date(office.sent).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" }))}` : ""}${mine?.who && !(hub && same(mine.who, hub.me)) ? ` · ${esc(mine.who)}` : ""} · ${status}</div>
       ${mine?.places?.length ? `<div class="hint">${esc(mine.places.join(", "))}${mine.stops > mine.places.length ? "…" : ""}</div>` : ""}
       <div class="btns"><a class="btn primary" href="${esc(open)}">Open</a>${mine ? `<button class="btn" data-pdf="${esc(mine.key)}">Make PDF</button><button class="btn" data-del="${esc(mine.key)}">Delete</button>` : ""}</div></div>`;
