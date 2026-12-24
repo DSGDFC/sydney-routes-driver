@@ -181,7 +181,7 @@ body.recording .toast { top: auto; bottom: calc(20px + env(safe-area-inset-botto
 <div id="map" hidden></div>
 <div id="inapp" class="inapp" role="alert" hidden></div>
 <main id="main"></main>
-<footer class="version">Driver page version 31</footer>
+<footer class="version">Driver page version 32</footer>
 
 <section class="record" id="sheetBg" role="main" aria-labelledby="sheetTitle" hidden>
   <div class="record-fields">
@@ -388,7 +388,7 @@ function copyText(v, btn) {
 function placesOf(r) {
   const out = [];
   for (const s of r.stops) {
-    const m = String(s.address || "").match(/,\s*([^,]+?)\s+(?:NSW|ACT)\b/i) || String(s.address || "").match(/,\s*([^,]+)$/);
+    const m = String(s.address || "").match(/,\s*([^,]+?)\s+(?:NSW|VIC|QLD|ACT|SA|WA|TAS|NT)\b/i) || String(s.address || "").match(/,\s*([^,]+)$/);
     const sub = m ? m[1].trim() : "";
     if (sub && !out.includes(sub)) out.push(sub);
     if (out.length === 3) break;
