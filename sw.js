@@ -3,7 +3,7 @@
 // an updated page is picked up on the first load with signal.
 // Map tiles are not stored; they just appear when there's signal.
 // The number at the foot of the page (index.html) is this one: change both together.
-const CACHE = "driver-page-v34";
+const CACHE = "driver-page-v35";
 const ASSETS = [
   "./",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
@@ -27,9 +27,7 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const isPage = req.mode === "navigate";
-  // The lettering (Google Fonts) is saved the first time it loads, so it still shows offline.
-  const isFont = /^https:\/\/(fonts\.(googleapis|gstatic)\.com|(api|cdn)\.fontshare\.com)\//.test(req.url);
-  const isAsset = isFont || ASSETS.some((a) => a.startsWith("http") && req.url === a);
+  const isAsset = ASSETS.some((a) => a.startsWith("http") && req.url === a);
   if (!isPage && !isAsset) return; // map tiles etc: normal network
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
