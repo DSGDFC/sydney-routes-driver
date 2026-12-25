@@ -3,7 +3,7 @@
 // an updated page is picked up on the first load with signal.
 // Map tiles are not stored; they just appear when there's signal.
 // The number at the foot of the page (index.html) is this one: change both together.
-const CACHE = "driver-page-v33";
+const CACHE = "driver-page-v34";
 const ASSETS = [
   "./",
   "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",

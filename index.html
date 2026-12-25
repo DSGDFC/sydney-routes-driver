@@ -148,6 +148,7 @@
 .donebox { background: var(--green-soft); color: var(--green-deep); border: 1px solid var(--green-tint); }
 .warnbox .btn, .donebox .btn { margin-top: 8px; }
 .restored { color: var(--muted); font-weight: 600; }
+.lost { color: var(--bad); font-weight: 500; margin-top: 4px; }
 .inapp { margin: 12px 14px 0; padding: 14px 16px; border-radius: var(--radius-card); background: var(--yellow-soft); border: 1px solid var(--yellow-edge); color: var(--ink); font-size: 15px; }
 .inapp b { display: block; margin-bottom: 4px; }
 .inapp .btns { margin-top: 10px; }
@@ -181,7 +182,7 @@ body.recording .toast { top: auto; bottom: calc(20px + env(safe-area-inset-botto
 <div id="map" hidden></div>
 <div id="inapp" class="inapp" role="alert" hidden></div>
 <main id="main"></main>
-<footer class="version">Driver page version 33</footer>
+<footer class="version">Driver page version 34</footer>
 
 <section class="record" id="sheetBg" role="main" aria-labelledby="sheetTitle" hidden>
   <div class="record-fields">
@@ -257,7 +258,17 @@ function db() {
 // Some iPhones refuse photos in storage as they are (private tabs, older iOS). Their bytes
 // are always accepted, and are turned back into photos when read.
 const photosAsBytes = async (rec) => ({ ...rec, photos: await Promise.all((rec.photos || []).map(async (b) => ({ bytes: await b.arrayBuffer(), type: b.type }))) });
-const photosBack = (rec) => { if (rec?.photos) rec.photos = rec.photos.map((p) => (p.bytes ? new Blob([p.bytes], { type: p.type }) : p)); return rec; };
+// (Tell the two apart by what they are: every photo has a built-in called "bytes" too.)
+// From 22 to 25 December 2026 this page mistook one for the other and kept a line of text in
+// place of each photo: those are taken out and counted, so the driver is told to retake them.
+const NO_PHOTO = 100; // bytes: smaller than any picture
+const photosBack = (rec) => {
+  if (!rec?.photos) return rec;
+  const all = rec.photos.map((p) => (p instanceof Blob ? p : new Blob([p.bytes], { type: p.type })));
+  rec.photos = all.filter((p) => p.size > NO_PHOTO);
+  if (rec.photos.length < all.length) rec.lostPhotos = (rec.lostPhotos || 0) + all.length - rec.photos.length;
+  return rec;
+};
 // Phone storage can stop answering without an error: say so rather than "Saving…" for ever.
 // The write may still finish later; saving again puts the same record, so that does no harm.
 const within = (ms, work) => { let t; return Promise.race([work, new Promise((_, no) => { t = setTimeout(() => no(new Error("This phone's storage isn't answering. Close this page, open the trip again and retry.")), ms); })]).finally(() => clearTimeout(t)); };
@@ -361,6 +372,7 @@ async function compressPhoto(file) {
   canvas.getContext("2d").drawImage(src, 0, 0, canvas.width, canvas.height);
   return new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("Couldn't shrink that photo. Try taking it again."))), "image/jpeg", PHOTO_QUALITY));
 }
+const lostText = (n) => (n === 1 ? "A photo of this delivery wasn't saved." : `${n} photos of this delivery weren't saved.`);
 const thumbUrls = new Set();
 function blobUrl(blob) { const u = URL.createObjectURL(blob); thumbUrls.add(u); return u; }
 function freeThumbs() { thumbUrls.forEach((u) => URL.revokeObjectURL(u)); thumbUrls.clear(); }
@@ -562,10 +574,11 @@ function renderRoute() {
     if (r) {
       const thumbs = r.photos?.length ? `<span class="thumbs">${r.photos.map((b) => `<img src="${blobUrl(b)}" alt="">`).join("")}</span>` : "";
       const from = [r.by && r.by !== who && `by ${esc(r.by)}`, r.restored && `from the office's copy${r.officePhotos ? `, which has ${r.officePhotos} photo${r.officePhotos > 1 ? "s" : ""}` : ""}`].filter(Boolean).join(", ");
+      const lost = r.lostPhotos ? `<div class="lost">${lostText(r.lostPhotos)} Tap Edit to add ${r.lostPhotos === 1 ? "it" : "them"} again.</div>` : "";
       const by = from ? ` <span class="restored">${from[0].toUpperCase()}${from.slice(1)}</span>` : "";
       status = r.status === "delivered"
-        ? `<div class="status ok">${icon("check")} Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${by} ${thumbs}</div>`
-        : `<div class="status bad">${icon("close")} Not delivered · ${esc(r.reason)}${by} ${thumbs}</div>`;
+        ? `<div class="status ok">${icon("check")} Delivered ${fmtTime(r.at)}${r.recipient ? ` · to ${esc(r.recipient)}` : ""}${by} ${thumbs}</div>${lost}`
+        : `<div class="status bad">${icon("close")} Not delivered · ${esc(r.reason)}${by} ${thumbs}</div>${lost}`;
     }
     // A recorded stop folds to one line, so the next stop rises up the screen as the day goes on.
     if (r) return `<div class="card done" id="s${s.seq}"><div class="row"><div class="seq">${s.seq}</div>
@@ -747,6 +760,7 @@ async function saveDraft(by) {
   if (!rec.at || (before && before.status !== rec.status)) rec.at = now;
   rec.rev = newRev();
   delete rec.superseded; // the driver's own new edit: the newest version again
+  delete rec.lostPhotos; // the driver has been told, and has added them again or not
   await saveWithOutbox(rec, sheetUrl ? outboxItem(rec.seq, rec.rev) : null);
   pods.set(rec.seq, rec);
   // Saved. Anything that goes wrong from here is about the screen, not the record.
@@ -831,7 +845,11 @@ async function post(url, row) {
     await fetch(url, { method: "POST", body, mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" } });
   }
   if (!unreadable && out.superseded) throw new Superseded(out.rev);
-  if (!unreadable && out.rev === row.rev) return;
+  if (!unreadable && out.rev === row.rev) {
+    // Backed up means the photos too: the office answers with how many it kept.
+    if (typeof out.photos === "number" && out.photos < (row.photos?.length || 0)) throw new Rejected(`the office has ${out.photos} of its ${row.photos.length} photos`);
+    return;
+  }
   if (!unreadable && out.rev === undefined) throw new Rejected("the office script is out of date (needs version 13); tell the office");
   // Look it up: the office lists this stop with the version just sent, or it didn't arrive.
   const sep = url.includes("?") ? "&" : "?";
@@ -994,6 +1012,7 @@ async function buildPdf(rt, podMap) {
     if (r.recipient) text(`Received by: ${r.recipient}`, 10);
     if (r.note) text(`Note: ${r.note}`, 10);
     if (r.restored) text(`Restored from the office backup${r.officePhotos ? `; ${r.officePhotos} photo${r.officePhotos > 1 ? "s are" : " is"} in the office Google Drive` : ""}.`, 9, "italic", [102, 112, 133]);
+    if (r.lostPhotos) text(lostText(r.lostPhotos), 9, "italic", [102, 112, 133]);
     if (s.notes) text(`Delivery instructions: ${s.notes}`, 9, "normal", [102, 112, 133]);
     if (r.loc) text(`Phone location when recorded: ${r.loc.lat.toFixed(5)}, ${r.loc.lng.toFixed(5)} (±${Math.round(r.loc.acc)} m)`, 9, "normal", [102, 112, 133]);
     y += 2;
